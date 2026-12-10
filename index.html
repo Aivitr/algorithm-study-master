@@ -13,7 +13,7 @@
     <link href="/static/vendor/tailwind-2.2.19.min.css" rel="stylesheet">
     <link href="/static/vendor/fontawesome/6.0.0/css/all.min.css" rel="stylesheet">
     <link href="/static/css/app.css?v=student-entry-20261124" rel="stylesheet">
-    <link href="/static/css/classroom-insights.css?v=hint-inbox-20261125" rel="stylesheet">
+    <link href="/static/css/classroom-insights.css?v=analysis-20261127" rel="stylesheet">
 </head>
 <body class="text-gray-800 h-screen flex flex-col font-sans">
 
@@ -3594,8 +3594,9 @@
                                     <div class="flex items-start gap-2">
                                         <span class="insight-avatar">{{ shortName(action.target) }}</span>
                                         <div class="min-w-0 flex-1">
-                                            <p class="text-[11px] font-bold" style="color: var(--primary-dark);">{{ action.action }}</p>
-                                            <p class="text-[9px] text-gray-400 mt-0.5">
+                                            <p class="insight-action-title text-[11px] font-bold" style="color: var(--primary-dark);"
+                                               :title="action.action">{{ action.action }}</p>
+                                            <p class="text-[9px] text-gray-400 mt-0.5 truncate" :title="action.target || '小组'">
                                                 <i class="fas fa-user mr-1"></i>{{ action.target || '小组' }}
                                             </p>
                                         </div>
@@ -3632,6 +3633,15 @@
                                         </button>
                                     </div>
                                 </div>
+                            </div>
+
+                            <div v-if="agentAnalysis.data_gaps && agentAnalysis.data_gaps.length" class="insight-card p-4">
+                                <h4 class="insight-card-title mb-2">
+                                    <i class="fas fa-circle-info" style="color: #94a3b8;"></i>数据说明
+                                </h4>
+                                <ul class="insight-data-gaps">
+                                    <li v-for="(gap, i) in agentAnalysis.data_gaps" :key="'gap-' + i">{{ gap }}</li>
+                                </ul>
                             </div>
 
                             <div v-if="isTeacherRole && agentActionHistory.length" class="insight-card p-4 space-y-2">
@@ -3800,9 +3810,9 @@
                         <div>
                             <h3 class="insight-card-title">
                                 <i class="fas fa-link" style="color: var(--primary);"></i>
-                                证据与动作
+                                {{ isTeacherRole ? '证据与动作' : '证据' }}
                             </h3>
-                            <p class="text-[10px] text-gray-400 mt-1">{{ isTeacherRole ? '引用原文 · 教师确认后记录' : '引用原文 · 干预动作由教师确认' }}</p>
+                            <p class="text-[10px] text-gray-400 mt-1">{{ isTeacherRole ? '引用原文 · 教师确认后记录' : '引用原文 · 用于核对这份反馈的依据' }}</p>
                         </div>
                         <button type="button" class="insight-secondary-btn" @click="loadAgentTranscriptEvidence(true)" :disabled="agentEvidenceLoading">
                             <i class="fas" :class="agentEvidenceLoading ? 'fa-spinner fa-spin' : 'fa-sync-alt'"></i>
@@ -3823,9 +3833,9 @@
                                     <span class="text-[9px] font-normal text-gray-400 ml-1">原句见对话页</span>
                                 </h4>
                                 <div class="flex items-center gap-2">
-                                    <span class="insight-status-chip">已确认 {{ agentConfirmedCount }}</span>
-                                    <span class="insight-status-chip">待确认 {{ agentPendingCount }}</span>
-                                    <span class="insight-status-chip">{{ agentEvidenceRefs.length }} 条</span>
+                                    <span v-if="isTeacherRole" class="insight-status-chip">已确认 {{ agentConfirmedCount }}</span>
+                                    <span v-if="isTeacherRole" class="insight-status-chip">待确认 {{ agentPendingCount }}</span>
+                                    <span class="insight-status-chip">{{ agentEvidenceRefs.length }} 条证据</span>
                                 </div>
                             </div>
                             <div v-if="agentEvidenceRefs.length" class="space-y-2">
@@ -4185,7 +4195,7 @@
     </transition>
 </script>
 
-<script src="/static/js/classroom-insights.js?v=20261122f"></script>
+<script src="/static/js/classroom-insights.js?v=analysis-20261127"></script>
 <script src="/static/js/app.js?v=student-entry-20261124"></script>
 </body>
 </html>
