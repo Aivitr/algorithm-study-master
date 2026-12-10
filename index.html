@@ -12,7 +12,7 @@
     <script src="/static/vendor/agora/AgoraRTC_N-4.22.0.js"></script>
     <link href="/static/vendor/tailwind-2.2.19.min.css" rel="stylesheet">
     <link href="/static/vendor/fontawesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <link href="/static/css/app.css?v=student-entry-20261124" rel="stylesheet">
+    <link href="/static/css/app.css?v=classroom-panel-overlay-20261210" rel="stylesheet">
     <link href="/static/css/classroom-insights.css?v=analysis-20261127" rel="stylesheet">
 </head>
 <body class="text-gray-800 h-screen flex flex-col font-sans">
@@ -2390,11 +2390,6 @@
                         <span>停止分享</span>
                     </button>
                 </div>
-                <button @click="toggleClassroomPanel"
-                        class="classroom-mobile-only status-chip">
-                    <i class="fas fa-columns"></i>
-                    <span>{{ classroomPanelCollapsed ? '展开面板' : '收起面板' }}</span>
-                </button>
                 <button v-if="currentUser && currentUser.role !== 'teacher'"
                         @click="endClass"
                         class="classroom-mobile-only classroom-media-btn classroom-media-btn--danger">
@@ -2921,11 +2916,19 @@
         </transition>
 
         <!-- 右侧功能面板 -->
-        <div class="w-96 classroom-rightpanel flex flex-col z-10"
-             :class="{ 'is-collapsed': classroomPanelCollapsed }">
+        <nav class="classroom-panel-rail" aria-label="课堂工具">
+            <button type="button" class="classroom-panel-trigger" @click="toggleClassroomPanel"
+                    :class="{ 'is-active': !classroomPanelCollapsed }"
+                    :aria-expanded="!classroomPanelCollapsed" aria-controls="classroom-rightpanel">
+                <i class="fas fa-comments" aria-hidden="true"></i>
+                <span>课堂对话</span>
+            </button>
+        </nav>
+        <div id="classroom-rightpanel" v-show="!classroomPanelCollapsed"
+             class="classroom-rightpanel classroom-panel-overlay flex flex-col">
             <!-- 标签页导航 -->
-            <div class="p-3 classroom-tabbar">
-                <div class="flex space-x-1">
+            <div class="p-3 classroom-tabbar classroom-overlay-tabs">
+                <div class="flex flex-1 min-w-0 space-x-1">
                     <button @click="switchToStatsTab"
                             class="flex-1 py-2 px-2 rounded-lg text-xs font-bold transition-all"
                             :class="classroomTab === 'stats' ? 'classroom-tab-active' : 'classroom-tab-inactive'">
@@ -2948,6 +2951,10 @@
                         <i class="fas fa-robot mr-1"></i>AI
                     </button>
                 </div>
+                <button type="button" class="classroom-panel-close" @click="toggleClassroomPanel"
+                        aria-label="关闭课堂面板" title="关闭课堂面板">
+                    <i class="fas fa-times" aria-hidden="true"></i>
+                </button>
             </div>
             
             <!-- 实时统计模块 -->
@@ -3946,13 +3953,13 @@
          之所以能把 v-if 收进组件里，是因为 resolveModal 本来就会把
          globalModal 复位成 { show: false, ... }，隐藏方式没有变。 -->
             <!-- AI 助手悬浮入口（所有页签可见） -->
-            <button v-if="pageState === 'classroom' && classroomTab === 'ai'" type="button" class="ai-fab" :class="{ 'is-open': aiDrawerOpen }" @click="aiDrawerOpen = !aiDrawerOpen">
+            <button v-if="pageState === 'classroom' && !classroomPanelCollapsed && classroomTab === 'ai'" type="button" class="ai-fab" :class="{ 'is-open': aiDrawerOpen }" @click="aiDrawerOpen = !aiDrawerOpen">
                 <i class="fas" :class="aiDrawerOpen ? 'fa-xmark' : 'fa-wand-magic-sparkles'"></i>
                 <span>{{ aiDrawerOpen ? '收起助手' : 'AI 助手' }}</span>
             </button>
             <!-- AI 助手：右侧浮出窗口 -->
             <transition name="ai-drawer-fade">
-            <div v-if="aiDrawerOpen && pageState === 'classroom' && classroomTab === 'ai'" class="ai-drawer" :style="aiDrawerStyle">
+            <div v-if="aiDrawerOpen && pageState === 'classroom' && !classroomPanelCollapsed && classroomTab === 'ai'" class="ai-drawer" :style="aiDrawerStyle">
                 <div class="ai-drawer-head" title="按住可拖动窗口" @mousedown="startAiDrawerDrag($event)">
                     <span class="flex items-center gap-2">
                         <i class="fas fa-robot" style="color:#2F6670;"></i>

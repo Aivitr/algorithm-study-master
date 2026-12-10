@@ -105,7 +105,8 @@ new Vue({
         activeTab: 'home',
         // 课堂标签页: 'chat' | 'history' | 'summary' | 'ai'
         classroomTab: 'chat',
-        classroomPanelCollapsed: false,
+        classroomPanelCollapsed: true,
+        classroomPanelOpened: false,
         // 用户信息
         currentUser: null,
         // 跨标签页会话锁：同一浏览器配置同时只允许一个账号在线
@@ -660,6 +661,10 @@ new Vue({
         // 兜底：处于课堂内且 meetingId 就绪就补一次历史发言（loadChatHistory 内部幂等）
 
         pageState(state) {
+            if (state === 'classroom') {
+                this.classroomPanelCollapsed = true;
+                this.classroomPanelOpened = false;
+            }
 
             if (state === 'classroom' && this.meetingId) this.loadChatHistory();
 
@@ -734,10 +739,15 @@ new Vue({
                 }, 100);
             });
         },
-        // 窄屏折叠/展开右侧面板；展开时补渲染和 resize，避免隐藏期间尺寸为 0
+        // 展开课堂浮层后，重新渲染可见的统计图表。
         toggleClassroomPanel() {
             this.classroomPanelCollapsed = !this.classroomPanelCollapsed;
             if (this.classroomPanelCollapsed) return;
+            if (!this.classroomPanelOpened) {
+                this.classroomPanelOpened = true;
+                this.classroomTab = 'chat';
+            }
+            if (this.classroomTab !== 'stats') return;
             this.$nextTick(() => {
                 this.renderStatsCharts();
                 this.renderEmotionCharts();

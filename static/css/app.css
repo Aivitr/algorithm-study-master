@@ -1086,6 +1086,71 @@
             min-height: 0;
         }
 
+        .page-classroom {
+            position: relative;
+        }
+
+        .page-classroom .classroom-panel-rail {
+            flex: 0 0 5.5rem;
+            padding: 1rem 0.5rem;
+            background: var(--classroom-panel);
+        }
+
+        .page-classroom .classroom-panel-trigger {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 0.35rem;
+            width: 100%;
+            min-height: 3.75rem;
+            padding: 0.4rem;
+            border: 1px solid var(--classroom-border-soft);
+            border-radius: 0.75rem;
+            background: var(--classroom-card);
+            color: var(--classroom-accent-dark);
+            font-size: 0.75rem;
+            font-weight: 700;
+        }
+
+        .page-classroom .classroom-panel-trigger.is-active {
+            background: var(--classroom-accent-dark);
+            color: white;
+        }
+
+        .page-classroom .classroom-rightpanel.classroom-panel-overlay {
+            position: absolute;
+            inset: 1rem 5.5rem 1rem auto;
+            z-index: 60;
+            width: min(24rem, calc(100% - 5.5rem));
+            max-height: none;
+            border-radius: 0.75rem;
+            overflow: hidden;
+        }
+
+        .page-classroom .classroom-overlay-tabs {
+            display: flex;
+            align-items: center;
+            gap: 0.25rem;
+            flex-shrink: 0;
+        }
+
+        .page-classroom .classroom-panel-close {
+            flex-shrink: 0;
+            padding: 0.35rem;
+            color: var(--classroom-text-dark);
+        }
+
+        @media (max-width: 1024px) {
+            .page-classroom .classroom-panel-rail {
+                position: absolute;
+                inset: 0 0 auto auto;
+                width: 5.5rem;
+                z-index: 61;
+                background: transparent;
+            }
+        }
+
         .page-classroom .classroom-stats-panel {
             max-height: none;
         }
@@ -1221,10 +1286,6 @@
                 max-height: 80vh;
                 border-left: none;
                 border-top: 1px solid #dbe4e8;
-            }
-
-            .page-classroom .classroom-rightpanel.is-collapsed {
-                display: none;
             }
 
             .page-classroom .classroom-mobile-only {
