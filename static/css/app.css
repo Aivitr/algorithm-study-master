@@ -1091,6 +1091,9 @@
         }
 
         .page-classroom .classroom-panel-rail {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
             flex: 0 0 5.5rem;
             padding: 1rem 0.5rem;
             background: var(--classroom-panel);
@@ -1111,6 +1114,21 @@
             color: var(--classroom-accent-dark);
             font-size: 0.75rem;
             font-weight: 700;
+        }
+
+        .page-classroom .classroom-gca-trigger {
+            position: relative;
+        }
+
+        .page-classroom .classroom-gca-trigger.has-stale-data::after {
+            content: "";
+            position: absolute;
+            top: 0.4rem;
+            left: 0.4rem;
+            width: 0.4rem;
+            height: 0.4rem;
+            border-radius: 50%;
+            background: var(--classroom-accent);
         }
 
         .page-classroom .classroom-panel-trigger.is-active {

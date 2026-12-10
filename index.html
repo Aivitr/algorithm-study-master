@@ -12,7 +12,7 @@
     <script src="/static/vendor/agora/AgoraRTC_N-4.22.0.js"></script>
     <link href="/static/vendor/tailwind-2.2.19.min.css" rel="stylesheet">
     <link href="/static/vendor/fontawesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <link href="/static/css/app.css?v=classroom-panel-overlay-20261210" rel="stylesheet">
+    <link href="/static/css/app.css?v=classroom-rail-gca-20261210" rel="stylesheet">
     <link href="/static/css/classroom-insights.css?v=analysis-20261127" rel="stylesheet">
 </head>
 <body class="text-gray-800 h-screen flex flex-col font-sans">
@@ -2403,16 +2403,6 @@
                     class="classroom-pause-btn absolute top-6 right-6 w-12 h-12 rounded-full transition backdrop-filter backdrop-blur-sm z-50 flex items-center justify-center shadow-2xl hover:scale-110 transform">
                 <i class="text-xl" :class="isPaused ? 'fas fa-play' : 'fas fa-pause'"></i>
             </button>
-            <!-- 教师端：暂停键下方的 GCA 协作分析入口 -->
-            <button v-if="currentUser && currentUser.role === 'teacher'"
-                    @click="openGcaDashboard()"
-                    class="gca-fab"
-                    :class="{ 'has-stale-data': gcaDashboardStale }"
-                    title="打开协作学习分析">
-                <i :class="gcaDashboardLoading ? 'fas fa-spinner fa-spin' : 'fas fa-project-diagram'"></i>
-                <span>协作<br>分析</span>
-                <em v-if="gcaWarningCount() > 0" class="gca-fab-badge">{{ gcaWarningCount() }}</em>
-            </button>
             <!-- 教师：结束课堂按钮 -->
             <button v-if="currentUser && currentUser.role === 'teacher'"
                     @click="endClass"
@@ -2922,6 +2912,15 @@
                     :aria-expanded="!classroomPanelCollapsed" aria-controls="classroom-rightpanel">
                 <i class="fas fa-comments" aria-hidden="true"></i>
                 <span>课堂对话</span>
+            </button>
+            <button type="button" v-if="currentUser && currentUser.role === 'teacher'"
+                    @click="openGcaDashboard()"
+                    class="classroom-panel-trigger classroom-gca-trigger"
+                    :class="{ 'has-stale-data': gcaDashboardStale }"
+                    title="打开协作学习分析">
+                <i :class="gcaDashboardLoading ? 'fas fa-spinner fa-spin' : 'fas fa-project-diagram'"></i>
+                <span>协作分析</span>
+                <em v-if="gcaWarningCount() > 0" class="gca-fab-badge">{{ gcaWarningCount() }}</em>
             </button>
         </nav>
         <div id="classroom-rightpanel" v-show="!classroomPanelCollapsed"
