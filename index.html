@@ -2938,12 +2938,6 @@
                             :class="classroomTab === 'chat' ? 'classroom-tab-active' : 'classroom-tab-inactive'">
                         <i class="fas fa-comment-dots mr-1"></i>对话
                     </button>
-                    <button @click="classroomTab = 'materials'" 
-                            class="flex-1 py-2 px-2 rounded-lg text-xs font-bold transition-all relative"
-                            :class="classroomTab === 'materials' ? 'classroom-tab-active' : 'classroom-tab-inactive'">
-                        <i class="fas fa-book mr-1"></i>资料
-                        <span v-if="recommendedMaterials.length > 0" class="absolute -top-1 -right-1 bg-red-500 text-white text-xs w-4 h-4 rounded-full flex items-center justify-center">{{ recommendedMaterials.length }}</span>
-                    </button>
                     <button @click="openAgentTab" 
                             class="flex-1 py-2 px-2 rounded-lg text-xs font-bold transition-all"
                             :class="classroomTab === 'ai' ? 'classroom-tab-active' : 'classroom-tab-inactive'">
@@ -3359,38 +3353,6 @@
                             <div class="bg-white p-3 rounded-lg">
                                 <p class="font-bold text-gray-700 mb-1">💡 下一步拓展思路:</p>
                                 <p class="text-gray-600">{{ getNextStepSuggestion() }}</p>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            
-            <!-- 资料推荐模块 -->
-            <div v-if="classroomTab === 'materials'" class="flex-1 overflow-y-auto p-5 bg-white" style="max-height: calc(100vh - 250px);">
-                <div v-if="recommendedMaterials.length === 0" class="text-center py-12 text-gray-400">
-                    <i class="fas fa-folder-open text-5xl mb-3 opacity-30"></i>
-                    <p class="text-lg">暂无推荐资料</p>
-                    <p class="text-sm mt-2">讨论过程中系统会自动推荐相关资料</p>
-                </div>
-                <div v-else class="space-y-4">
-                    <div v-for="(material, idx) in recommendedMaterials" :key="'mat-'+idx" 
-                         class="bg-gradient-to-r from-green-50 to-emerald-50 p-4 rounded-xl border border-green-200 hover:shadow-lg transition-all">
-                        <div class="flex items-start space-x-3">
-                            <div class="w-12 h-12 bg-green-500 rounded-lg flex items-center justify-center flex-shrink-0">
-                                <i :class="material.type === 'video' ? 'fas fa-video' : material.type === 'link' ? 'fas fa-link' : 'fas fa-file-alt'" class="text-white text-xl"></i>
-                            </div>
-                            <div class="flex-1">
-                                <h4 class="font-bold text-green-800 mb-1">{{ material.title || '推荐资料 ' + (idx + 1) }}</h4>
-                                <p class="text-sm text-gray-600 mb-2">{{ material.description || material.relevance_reason || '系统根据讨论内容推荐' }}</p>
-                                <div class="flex items-center space-x-3">
-                                    <a v-if="material.url" :href="material.url" target="_blank" 
-                                       class="inline-flex items-center bg-green-500 hover:bg-green-600 text-white px-3 py-1 rounded-lg text-sm font-bold transition-all">
-                                        <i class="fas fa-external-link-alt mr-1"></i>查看资料
-                                    </a>
-                                    <span v-if="material.type" class="text-xs bg-green-100 text-green-700 px-2 py-1 rounded-full">
-                                        {{ material.type === 'video' ? '视频' : material.type === 'link' ? '链接' : '文档' }}
-                                    </span>
-                                </div>
                             </div>
                         </div>
                     </div>

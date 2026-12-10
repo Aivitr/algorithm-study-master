@@ -323,9 +323,6 @@ new Vue({
         // 新增: 教师小组监控
         activeGroups: [],
         viewingGroupId: null,  // 正在查看的小组
-        // 新增: 推荐资料
-        recommendedMaterials: [],
-        showMaterialsPanel: false,
         // 教师端专属数据
         teacherStats: { totalClasses: 0, totalStudents: 0, avgScore: null, riskGroups: 0 },
         teacherClasses: [],
@@ -4145,14 +4142,6 @@ new Vue({
                     }
                 }
                                 
-                // === 9. 资料推荐 ===
-                else if (d.type === 'material_recommendation') {
-                    console.log('📚 收到资料推荐:', d);
-                    this.recommendedMaterials = d.materials || [];
-                    this.showMaterialsPanel = true;
-                    this.showClassroomHint('📚 推荐了 ' + this.recommendedMaterials.length + ' 份资料', 5000, { cooldownMs: this.classroomHintCooldownMs });
-                }
-
                 // === 10. 目标完成通知 ===
                 else if (d.type === 'goal_completed') {
                     console.log('🎯 目标完成:', d);
