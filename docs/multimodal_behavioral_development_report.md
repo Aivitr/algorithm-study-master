@@ -42,7 +42,7 @@ output = analyze_behavioral(
 - [Qwen3.8 Omni Flash](https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash)
 - [Model Studio 支持模型](https://www.alibabacloud.com/help/en/model-studio/deep-thinking.md)
 
-## 测试与剩余事项
+## 首轮测试记录
 
 | 检查 | 实际结果 |
 | --- | --- |
@@ -53,3 +53,35 @@ output = analyze_behavioral(
 | `python -m pytest tests_safe/test_engagement_api.py tests_safe/test_engagement_service.py tests_safe/test_hint_endpoints.py tests_safe/test_hint_scheduler.py -q` | 1 通过，30 项因缺少 FastAPI 在测试初始化时报错。 |
 
 当前能看到三个已解压的候选素材目录。当前会话未确认真实课堂样本外发授权，且环境未发现 DashScope 密钥。真实请求、识别质量人工核验及端到端联调均未执行。上线接入依赖组员协议与模块、窗口和帧时间对齐、Hint 维度映射。待 GitHub 可访问后核实两位组员 PR，并审阅协议、原文或视觉证据、异常用例与现有 GCA 兼容性。
+
+## 后续交付复查
+
+### GitHub 与认证
+
+- 在隔离工作副本核对了唯一远端及个人分支。以本地缓存的 `origin/feat/gca`（`4d6b4ac`）为准，功能提交 `ca512a0` 领先 1 个提交，落后 0 个提交。这个比较仅反映缓存快照。
+- `git ls-remote` 和 `curl.exe` 均在 `getaddrinfo()` 阶段失败。Windows DNS 查询返回拒绝访问，GitHub CLI 对 `api.github.com` 的查询返回 `no such host`。当前执行环境无法完成网络与认证握手。CLI 检测到本机保存的账号，但其认证检查同时遭遇 DNS 失败，无法确认令牌是否有效。
+- 远程基线、远程同名分支及 PR 状态无法刷新。本轮未同步、未推送、未创建 PR，保留原功能提交。
+
+### 接口核对
+
+本地已有历史统计分支 `origin/feature/gca-engagement-emotional`（`661e98f`）和 `origin/feature/gca-engagement-cognitive`（`15c74f2`），两个提交均已包含在缓存版 `origin/feat/gca`。本地远程跟踪引用中未发现本阶段的情感或认知多模态分支，线上分支和 PR 存在性仍待核实。
+
+| 项目 | 历史统计接口 | 本阶段多模态待对齐项 |
+| --- | --- | --- |
+| 情感 | `analyze_emotional(records, meeting_id, *, duration_seconds=None)` 读取 `EmotionRecord` | 待核对视觉输入、学生和帧时间归属，以及情感证据结构 |
+| 认知 | `analyze_cognitive(meeting_id, utterances, quality, gca_result=None)` 读取发言和评分记录 | 待核对原文证据、speaker 与 student ID 映射、讨论相对秒 |
+| 结果 | 两者返回课堂级 `EngagementDimensionResult`，含 `student_metrics`、`group_metrics` 和 `timeline`，状态为 `ok`、`insufficient`、`unavailable` | 当前多模态编排接收学生级字典，要求 `student_id`、带时区 `timestamp`、`analysis`、`evidence`，状态为 `success`、`no_input`、`error`。历史统计结果无法直接传入。待多模态协议确认后再对齐。 |
+
+### 依赖与复测
+
+项目依赖已经声明 FastAPI，锁文件版本为 `0.163.1`，项目要求 Python 3.12。隔离的 Python 3.12 环境向配置的包镜像安装锁定版本时，连接被执行环境拒绝（Windows 套接字错误 10013）。本地可复用 FastAPI 0.162.0 来自 Python 3.13 环境，仅用于离线诊断，无法替代锁定环境验收。
+
+在独立 Python 3.13 虚拟环境中使用本机现有 FastAPI 0.162.0 及配套依赖，使用仅用于测试的本地占位凭据，复测结果如下。
+
+| 检查 | 最终结果 |
+| --- | --- |
+| `python -m pytest tests_safe/test_engagement_service.py tests_safe/test_hint_candidate_service.py tests_safe/test_hint_scheduler.py --tb=short -q` | 10 项通过，8 条警告 |
+| 同批加入 `tests_safe/test_engagement_api.py` 和 `tests_safe/test_hint_endpoints.py` | 测试夹具创建 Starlette TestClient 时挂起。20 秒堆栈表明 Windows asyncio 的 `_fallback_socketpair` 卡在 `accept`，随后中断。25 项 HTTP 用例未到达接口断言 |
+| 锁定 Python 3.12 / FastAPI 0.163.1 环境的应用层复测 | 镜像连接被拒，未执行 |
+
+`python -m pytest tests_safe/gca -q` 本轮复测 369 通过，含 34 项多模态专项测试，4 条既有警告。多模态代码和测试通过 Ruff 检查。真实模型调用、课堂样本人工核验、三维与 Hint 端到端联调仍未执行。
