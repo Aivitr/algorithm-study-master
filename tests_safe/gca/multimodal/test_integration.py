@@ -1,0 +1,71 @@
+from datetime import datetime, timezone
+from unittest.mock import Mock
+
+from gca_engine.engagement.multimodal.analyzer import analyze_multimodal
+from gca_engine.engagement.multimodal.client import ModelError
+from gca_engine.engagement.multimodal.hint_context import with_multimodal_evidence
+
+NOW = datetime(2026, 12, 10, tzinfo=timezone.utc)
+
+
+def dimension(name, student="52"):
+    return {
+        "dimension": name,
+        "student_id": student,
+        "timestamp": NOW.isoformat(),
+        "status": "success",
+        "analysis": {},
+        "evidence": [{"description": "证据"}],
+    }
+
+
+def analyze(student="52", **calls):
+    return analyze_multimodal(
+        meeting_id="117",
+        student_id=student,
+        timestamp=NOW,
+        behavioral=lambda: dimension("behavioral", student),
+        **calls,
+    )
+
+
+def test_dimension_failure_isolated():
+    emotional = Mock(side_effect=ModelError("timeout"))
+    cognitive = Mock(return_value=dimension("cognitive"))
+    results = analyze(emotional=emotional, cognitive=cognitive)["dimensions"]
+    assert results["emotional"]["status"] == "error"
+    assert results["emotional"]["evidence"] == []
+    assert results["behavioral"] == dimension("behavioral")
+    assert results["cognitive"] == dimension("cognitive")
+
+
+def test_missing_or_mismatched_dimension():
+    results = analyze(cognitive=lambda: dimension("cognitive", "53"))["dimensions"]
+    assert results["emotional"]["status"] == "no_input"
+    assert results["cognitive"]["status"] == "error"
+    assert results["behavioral"]["status"] == "success"
+
+
+def test_candidate_evidence_is_scoped_to_meeting_student_and_dimension():
+    candidate = {
+        "trigger_reason": "低参与",
+        "target_type": "student",
+        "target_user_id": "52",
+        "evidence": {"source": "GCA"},
+    }
+    results = [analyze("53"), {**analyze(), "meeting_id": "130"}, analyze()]
+    adapted = with_multimodal_evidence(
+        candidate, results, meeting_id="117", dimensions=("behavioral",)
+    )
+    assert adapted["evidence"] == {"source": "GCA", "multimodal": [dimension("behavioral")]}
+    assert candidate["evidence"] == {"source": "GCA"}
+
+
+def test_no_trigger_does_not_attach_evidence():
+    candidate = {"target_type": "group"}
+    assert (
+        with_multimodal_evidence(
+            candidate, [analyze()], meeting_id="117", dimensions=("behavioral",)
+        )
+        == candidate
+    )
