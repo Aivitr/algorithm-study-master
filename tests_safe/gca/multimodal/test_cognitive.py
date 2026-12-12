@@ -1,12 +1,17 @@
 """模拟模型与 ASR 发言，不使用真实课堂数据或外部模型服务。"""
 
 import json
+from contextlib import contextmanager
 from unittest.mock import Mock
 
+import httpx
 import pytest
+from openai import OpenAI
 
 from gca_engine.adapters.classroom import transcripts_to_utterances
+from gca_engine.engagement.multimodal.client import ModelClient, ModelConfig
 from gca_engine.engagement.multimodal.cognitive import (
+    COGNITIVE_MODEL,
     CognitiveModelError,
     CognitiveNoEvidence,
     CognitiveNoInput,
@@ -43,7 +48,7 @@ def _output(*evidence):
     }
 
 
-def _analyze(request_model, utterances=None, **overrides):
+def _analyze(request_model=None, utterances=None, **overrides):
     if utterances is None:
         utterances = [_utterance("1")]
     kwargs = {
@@ -56,6 +61,118 @@ def _analyze(request_model, utterances=None, **overrides):
         "request_model": request_model,
     }
     return analyze_cognitive(**(kwargs | overrides))
+
+
+@contextmanager
+def _shared_client(handler, model=COGNITIVE_MODEL):
+    config = ModelConfig(model, "https://example.test/v1", "TEST_MODEL_KEY", max_retries=0)
+    with OpenAI(
+        api_key="local-test-placeholder",
+        base_url=config.base_url,
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    ) as sdk:
+        yield ModelClient(config, sdk=sdk)
+
+
+def _completion(content):
+    return httpx.Response(
+        200,
+        json={
+            "id": "mock",
+            "model": COGNITIVE_MODEL,
+            "created": 0,
+            "object": "chat.completion",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": content},
+                }
+            ],
+        },
+    )
+
+
+def test_shared_client_sends_text_and_validates_result():
+    expected = _output(_evidence())
+
+    def handler(request):
+        assert request.url.path == "/v1/chat/completions"
+        payload = json.loads(request.content)
+        assert payload["model"] == COGNITIVE_MODEL
+        system, user = payload["messages"]
+        assert system == {"role": "system", "content": COGNITIVE_PROMPT}
+        assert user["role"] == "user"
+        discussion = json.loads(user["content"])
+        assert discussion["student_id"] == "11"
+        assert discussion["utterances"][0]["original_text"] == TARGET_TEXT
+        return _completion(json.dumps(expected))
+
+    with _shared_client(handler) as client:
+        result = _analyze(client=client)
+    assert result.to_dict() == expected
+
+
+@pytest.mark.parametrize(
+    ("failure", "message", "expected_code"),
+    [
+        ("timeout", "超时", "timeout"),
+        (503, "请求失败", "server_error"),
+        (429, "请求失败", "rate_limited"),
+        (401, "请求失败", "request_rejected"),
+        ("invalid_json", "协议校验", "invalid_json"),
+        ("invalid_output", "协议校验", "invalid_output"),
+        ("invalid_analysis", "协议校验", None),
+    ],
+)
+def test_shared_client_error_code_is_preserved_without_provider_details(
+    failure, message, expected_code
+):
+    def handler(request):
+        if failure == "timeout":
+            raise httpx.ReadTimeout("provider details", request=request)
+        if isinstance(failure, int):
+            return httpx.Response(failure, text="provider details")
+        if failure == "invalid_json":
+            return _completion("provider details")
+        if failure == "invalid_output":
+            return _completion('{"analysis": {}}')
+        return _completion(json.dumps(_output(_evidence()) | {"analysis": []}))
+
+    with (
+        _shared_client(handler) as client,
+        pytest.raises(CognitiveModelError, match=message) as captured,
+    ):
+        _analyze(client=client)
+    assert captured.value.code == expected_code
+    assert "provider details" not in str(captured.value)
+
+
+def test_shared_client_rejects_other_student_evidence():
+    utterances = [_utterance("1"), _utterance("2", OTHER_TEXT, "12")]
+    content = json.dumps(_output(_evidence(OTHER_TEXT)))
+    with (
+        _shared_client(lambda _: _completion(content)) as client,
+        pytest.raises(CognitiveModelError, match="原文不一致"),
+    ):
+        _analyze(utterances=utterances, client=client)
+
+
+def test_shared_client_does_not_send_unverified_utterances():
+    handler = Mock()
+    with _shared_client(handler) as client, pytest.raises(CognitiveNoInput):
+        _analyze(client=client, verified_speaker_by_id={})
+    handler.assert_not_called()
+
+
+def test_shared_client_rejects_different_model_before_request():
+    handler = Mock()
+    with (
+        _shared_client(handler, model="another-model") as client,
+        pytest.raises(CognitiveModelError, match=COGNITIVE_MODEL),
+    ):
+        _analyze(client=client)
+    handler.assert_not_called()
 
 
 def test_single_student_asr_round_trip_preserves_raw_transcript():
