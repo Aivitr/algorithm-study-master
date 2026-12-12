@@ -25,12 +25,12 @@
       "length": 10225
     },
     "课堂（学生）": {
-      "hash": "4c67e2e66ee6df8f",
-      "length": 7608
+      "hash": "af4b2ac9fda21109",
+      "length": 4830
     },
     "课堂（教师）": {
-      "hash": "988304b784f58aef",
-      "length": 8081
+      "hash": "617ebc30591d3cd1",
+      "length": 5967
     },
     "AI 辅导弹窗": {
       "hash": "eb48f50fed5b11fe",
@@ -124,9 +124,7 @@
       "ok": true
     },
     "课堂（教师）点“关闭课堂面板” → 收起右栏": {
-      "problems": [
-        "点了关闭按钮但右栏没有收起"
-      ]
+      "ok": true
     },
     "课堂（学生）点“退出课堂” → 打开确认": {
       "ok": true
@@ -161,6 +159,7 @@
   "collisions": [],
   "watch_keys": [
     "activeTab",
+    "classroomPlaceholderPanel",
     "classroomTab",
     "meetingId",
     "showKnowledgeGraph"
