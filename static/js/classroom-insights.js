@@ -32,6 +32,11 @@
                 myNotes: '',
                 todoState: {},
                 aiDrawerPos: null,
+                groupAgentDemoMode: new URLSearchParams(window.location.search).get('agent_demo') === '1',
+                groupAgentDemoTranscripts: {},
+                groupAgentDraft: TEACHER_QUESTION,
+                groupAgentTurns: [],
+                groupAgentBusyTurn: null,
                 followUpText: '',
                 followUpHistory: [],
                 editingScript: {},
@@ -44,7 +49,6 @@
                 agentResult: null,
                 agentTranscriptMap: {},
                 agentEvidenceLoading: false,
-                agentConfirming: {},
                 agentIgnoring: {},
                 agentActionHistory: [],
                 agentActionHistoryLoading: false,
@@ -140,6 +144,9 @@
             agentFindings() {
                 return this.agentAnalysis && Array.isArray(this.agentAnalysis.findings)
                     ? this.agentAnalysis.findings : [];
+            },
+            groupAgentLoading() {
+                return this.groupAgentBusyTurn !== null;
             },
             agentInterventions() {
                 return this.agentAnalysis && Array.isArray(this.agentAnalysis.interventions)
@@ -670,6 +677,107 @@
                 document.body.removeChild(link);
                 URL.revokeObjectURL(url);
             },
+            requestGroupAgentAnalysis(meetingId, question) {
+                return axios.post('/api/agents/group-analysis', {
+                    meeting_id: meetingId,
+                    question,
+                    max_turns: 8,
+                }, { timeout: 120000, headers: { 'Content-Type': 'application/json' } });
+            },
+            async submitGroupAgentTurn(retryTurn) {
+                if (!this.isTeacherRole || !this.meetingId || this.groupAgentLoading) return;
+                const question = retryTurn ? retryTurn.question : this.groupAgentDraft.trim();
+                if (!question) return;
+
+                const meetingId = this.meetingId;
+                const turn = retryTurn || {
+                    id: this.groupAgentTurns.length + 1,
+                    question,
+                    pending: true,
+                    error: '',
+                    analysis: null,
+                    readings: [],
+                    hints: [],
+                };
+                const context = this.groupAgentTurns
+                    .filter(item => item.id < turn.id && item.analysis)
+                    .slice(-2)
+                    .map(item => '问：' + item.question + '｜答：' + item.analysis.summary);
+                if (!retryTurn) {
+                    this.groupAgentTurns.push(turn);
+                    this.groupAgentDraft = '';
+                }
+                turn.pending = true;
+                turn.error = '';
+                this.groupAgentBusyTurn = turn;
+                if (!retryTurn) this.scrollGroupAgentThread();
+                try {
+                    const prompt = context.length
+                        ? context.join('\n') + '\n新问题：' + question + '\n只回答这个问题。'
+                        : question;
+                    const response = this.groupAgentDemoMode
+                        ? await axios.get('/static/mock/group-agent-demo.json')
+                        : await this.requestGroupAgentAnalysis(meetingId, prompt);
+                    if (this.groupAgentBusyTurn !== turn || this.meetingId !== meetingId) return;
+                    const analysis = this.groupAgentDemoMode
+                        ? response.data.analyses[context.length ? 1 : 0]
+                        : response.data.analysis;
+                    if (this.groupAgentDemoMode) {
+                        this.groupAgentDemoTranscripts = response.data.transcripts;
+                    }
+                    if (!analysis) throw new Error('分析接口未返回结果');
+                    turn.analysis = analysis;
+                    turn.readings = [...(analysis.findings || []), ...(analysis.metrics_reading || [])]
+                        .filter(item => item.finding || item.reading);
+                    turn.hints = (analysis.hint_recommendations || []).filter(hint => hint.text);
+                } catch (error) {
+                    turn.error = error.response?.data?.detail || error.message || '群体分析失败';
+                } finally {
+                    turn.pending = false;
+                    if (this.groupAgentBusyTurn === turn) this.groupAgentBusyTurn = null;
+                }
+            },
+            scrollGroupAgentThread() {
+                this.$nextTick(() => {
+                    const thread = this.$refs.groupAgentThread;
+                    if (thread) thread.scrollTop = thread.scrollHeight;
+                });
+            },
+            loadGroupAgentEvidence(refs) {
+                if (this.groupAgentDemoMode) return;
+                if ((refs || []).some(ref => /^T#/.test(ref) && !this.agentTranscriptMap[ref])) {
+                    return this.loadAgentTranscriptEvidence(true);
+                }
+            },
+            describeGroupAgentEvidence(ref) {
+                const transcripts = this.groupAgentDemoMode ? this.groupAgentDemoTranscripts : this.agentTranscriptMap;
+                if (/^T#/.test(ref) && !transcripts[ref]) {
+                    return {
+                        label: ref,
+                        title: this.agentEvidenceLoading ? '正在读取发言原文…' : '当前无法取得发言原文',
+                    };
+                }
+                const evidence = this._describeEvidence(ref, transcripts);
+                const transcript = transcripts[ref];
+                return transcript && transcript.text
+                    ? { ...evidence, label: evidence.title, title: transcript.text }
+                    : evidence;
+            },
+            positionClassroomHintOverlay() {
+                const panel = this.$refs.classroomPlaceholderOverlay;
+                const anchor = this.$el.querySelector('[data-classroom-hint-anchor]');
+                if (!panel || !anchor || !panel.offsetParent) return;
+                const parent = panel.offsetParent.getBoundingClientRect();
+                const button = anchor.getBoundingClientRect();
+                const maxTop = Math.max(8, parent.height - panel.offsetHeight - 8);
+                const top = Math.min(maxTop, Math.max(8, button.top - parent.top));
+                const right = Math.max(8, parent.right - button.left + 8);
+                panel.style.setProperty('--hint-overlay-top', top + 'px');
+                panel.style.setProperty('--hint-overlay-right', right + 'px');
+            },
+            openGroupAgentHintInbox() {
+                this.toggleClassroomPlaceholderPanel('课堂提示');
+            },
             async runClassroomAgent(overrideQuestion, options) {
                 if (!this.meetingId || this.agentLoading) return;
                 const silent = !!(options && options.silent);
@@ -681,13 +789,8 @@
                 this.agentLoading = true;
                 this.agentError = '';
                 this.agentResult = null;
-                this.agentConfirming = {};
                 try {
-                    const response = await axios.post('/api/agents/group-analysis', {
-                        meeting_id: this.meetingId,
-                        question,
-                        max_turns: 8,
-                    }, { timeout: 120000, headers: { 'Content-Type': 'application/json' } });
+                    const response = await this.requestGroupAgentAnalysis(this.meetingId, question);
                     this.agentResult = response.data;
                     if (!silent) this.followUpHistory = [];
                     this.agentLastRunAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
@@ -702,50 +805,20 @@
             async loadAgentTranscriptEvidence(force = false) {
                 if (!this.meetingId || this.agentEvidenceLoading) return;
                 if (!force && Object.keys(this.agentTranscriptMap).length) return;
+                const meetingId = this.meetingId;
                 this.agentEvidenceLoading = true;
                 try {
-                    const response = await axios.get(`/api/transcripts/${this.meetingId}?limit=500`);
+                    const response = await axios.get(`/api/transcripts/${meetingId}?limit=500`);
+                    if (this.meetingId !== meetingId) return;
                     const map = {};
                     (response.data.transcripts || []).forEach((item) => {
                         map[`T#${item.id}`] = item;
                     });
-                    this.agentTranscriptMap = map;
+                    this.agentTranscriptMap = { ...this.agentTranscriptMap, ...map };
                 } catch (error) {
                     console.warn('证据原文加载失败', error);
                 } finally {
                     this.agentEvidenceLoading = false;
-                }
-            },
-            async confirmAgentAction(action, index) {
-                if (!this.meetingId || this.agentConfirming[index]) return;
-                const ok = await this.showConfirm(
-                    `确认记录“${action.action || '干预动作'}”吗？确认后只记录教师审批，不会自动向学生发送。`,
-                    '确认干预动作'
-                );
-                if (!ok) return;
-                this.$set(this.agentConfirming, index, true);
-                try {
-                    const response = await axios.post('/api/agents/group-analysis/actions/confirm', {
-                        meeting_id: this.meetingId,
-                        target: action.target || '',
-                        action: action.action || '',
-                        script: action.script || '',
-                        expected: action.expected || '',
-                        risk: action.risk || '',
-                        evidence: action.evidence || [],
-                    }, { headers: { 'Content-Type': 'application/json' } });
-                    this.$set(action, 'confirmed', true);
-                    this.$set(action, 'confirmationId', response.data.confirmation_id);
-                    await this.loadAgentActionHistory();
-                    await this.showAlert('动作已确认并记录', 'success', '确认成功');
-                } catch (error) {
-                    await this.showAlert(
-                        error.response?.data?.detail || error.response?.data?.message || error.message || '确认失败',
-                        'error',
-                        '确认失败'
-                    );
-                } finally {
-                    this.$set(this.agentConfirming, index, false);
                 }
             },
             async ignoreAgentAction(action, index) {
@@ -886,10 +959,10 @@
                 };
                 return map[value] || '等待回应';
             },
-            _describeEvidence(ref) {
+            _describeEvidence(ref, transcripts = this.agentTranscriptMap) {
                 const value = String(ref || '');
                 if (value.startsWith('T#')) {
-                    const row = this.agentTranscriptMap[value];
+                    const row = transcripts[value];
                     const chars = row ? String(row.text || '').trim().length : 0;
                     const stamp = row && row.timestamp
                         ? new Date(Number(row.timestamp)).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
@@ -1116,19 +1189,25 @@
                 }
             },
             classroomTab(newValue) {
-                if (newValue !== 'ai') {
-                    this.stopHintInboxPolling();
-                    return;
-                }
+                if (newValue !== 'ai') return;
                 this.restoreStudentState();
-                if (this.isTeacherRole) {
-                    this.loadAgentActionHistory();
-                    this.loadHintInbox();
-                    this.startHintInboxPolling();
-                }
+                if (this.isTeacherRole) this.loadAgentActionHistory();
+            },
+            classroomPlaceholderPanel(panel) {
+                this.stopHintInboxPolling();
+                window.removeEventListener('resize', this.positionClassroomHintOverlay);
+                if (panel !== '课堂提示' || !this.isTeacherRole) return;
+                this.$nextTick(this.positionClassroomHintOverlay);
+                window.addEventListener('resize', this.positionClassroomHintOverlay);
+                this.loadHintInbox();
+                this.startHintInboxPolling();
             },
             meetingId() {
                 this.gcaLoaded = false;
+                this.groupAgentDraft = TEACHER_QUESTION;
+                this.groupAgentTurns = [];
+                this.groupAgentBusyTurn = null;
+                this.agentTranscriptMap = {};
                 this.agentResult = null;
                 this.followUpHistory = [];
                 this.agentActionHistory = [];
@@ -1138,6 +1217,7 @@
             },
         },
         beforeDestroy() {
+            window.removeEventListener('resize', this.positionClassroomHintOverlay);
             this.stopHintInboxPolling();
         },
     };

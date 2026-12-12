@@ -12,8 +12,8 @@
     <script src="/static/vendor/agora/AgoraRTC_N-4.22.0.js"></script>
     <link href="/static/vendor/tailwind-2.2.19.min.css" rel="stylesheet">
     <link href="/static/vendor/fontawesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <link href="/static/css/app.css?v=classroom-rail-gca-20261210" rel="stylesheet">
-    <link href="/static/css/classroom-insights.css?v=analysis-20261127" rel="stylesheet">
+    <link href="/static/css/app.css?v=classroom-rail-centered-1" rel="stylesheet">
+    <link href="/static/css/classroom-insights.css?v=overlay-pop-2" rel="stylesheet">
 </head>
 <body class="text-gray-800 h-screen flex flex-col font-sans">
 
@@ -2283,42 +2283,12 @@
                 </div>
             </div>
             
-            <!-- 发言相关度指标 -->
-            <div class="mt-6 pt-6 border-t-2 border-gray-100">
-                <div class="flex justify-between text-xs font-bold text-gray-500 mb-3">
-                    <span class="flex items-center">
-                        <i class="fas fa-chart-line mr-2"></i>
-                        发言相关度
-                    </span>
-                    <span class="text-lg font-extrabold"
-                          :class="currentRelevance === null ? 'text-gray-400' : currentRelevance < 60 ? 'text-red-500' : currentRelevance < 80 ? 'text-yellow-500' : 'text-green-500'">
-                        {{ currentRelevance === null ? '—' : currentRelevance + '%' }}
-                    </span>
-                </div>
-                <div class="progress-bar">
-                    <div class="progress-fill"
-                         :style="{width: (currentRelevance || 0) + '%', background: currentRelevance >= 80 ? 'linear-gradient(to right, var(--primary), var(--secondary))' : currentRelevance >= 60 ? 'linear-gradient(to right, #F59E0B, #FBBF24)' : 'linear-gradient(to right, #EF4444, #F87171)'}">
-                    </div>
-                </div>
-                <div class="mt-2 text-xs text-gray-400 text-center">
-                    <span v-if="currentRelevance === null">暂无发言相关度数据</span>
-                    <span v-else-if="currentRelevance >= 80">😎 状态绝佳!</span>
-                    <span v-else-if="currentRelevance >= 60">🙂 保持专注</span>
-                    <span v-else>😔 需要加油</span>
-                </div>
-            </div>
-            
-            <!-- 观点聚类按钮（教师） -->
+            <!-- AI 任务分解（教师） -->
             <div v-if="currentUser.role === 'teacher'" class="mt-4 space-y-2">
                 <button @click="quickDecompose" :disabled="viewpointLoading"
                         class="classroom-btn-solid w-full disabled:opacity-50 text-white py-3 px-4 rounded-xl text-sm font-bold transition-all transform hover:scale-105 shadow-lg flex items-center justify-center space-x-2">
                     <i :class="viewpointLoading ? 'fas fa-spinner fa-spin' : 'fas fa-bolt'" class="text-lg"></i>
                     <span>{{ viewpointLoading ? '正在分解任务...' : 'AI 任务分解' }}</span>
-                </button>
-                <button @click="clusterViewpoints" :disabled="viewpointLoading"
-                        class="w-full disabled:opacity-50 text-gray-600 py-2 px-4 rounded-xl text-xs font-medium transition-all hover:bg-gray-100 flex items-center justify-center space-x-1">
-                    <i :class="viewpointLoading ? 'fas fa-spinner fa-spin' : 'fas fa-vote-yea'" class="text-sm"></i>
-                    <span>观点聚类投票</span>
                 </button>
             </div>
             
@@ -2775,7 +2745,7 @@
         <transition name="fade">
             <div v-if="showViewpointVote" 
                  class="fixed inset-0 bg-black bg-opacity-60 backdrop-blur-sm flex items-center justify-center z-50 p-6">
-                <div class="glass-card rounded-3xl shadow-2xl w-11/12 max-w-4xl flex flex-col border-2 border-white border-opacity-20" style="max-height: 85vh;">
+                <div class="classroom-vote-overlay glass-card rounded-3xl shadow-2xl w-11/12 max-w-4xl flex flex-col border-2 border-white border-opacity-20" style="max-height: 85vh;">
                     <div class="p-6 border-b-2 border-gray-100 flex justify-between items-center flex-shrink-0" style="background: #edf6f3;">
                         <div class="flex items-center space-x-3">
                             <div class="w-12 h-12 rounded-xl flex items-center justify-center shadow-lg" style="background: var(--accent-teal);">
@@ -2908,304 +2878,141 @@
         <!-- 右侧功能面板 -->
         <nav class="classroom-panel-rail" aria-label="课堂工具">
             <button type="button" class="classroom-panel-trigger" @click="toggleClassroomPanel"
-                    :class="{ 'is-active': !classroomPanelCollapsed }"
-                    :aria-expanded="!classroomPanelCollapsed" aria-controls="classroom-rightpanel">
+                    :class="{ 'is-active': !classroomPanelCollapsed && !classroomGroupPanel }"
+                    :aria-expanded="!classroomPanelCollapsed && !classroomGroupPanel" aria-controls="classroom-rightpanel">
                 <i class="fas fa-comments" aria-hidden="true"></i>
                 <span>课堂对话</span>
             </button>
             <button type="button" v-if="currentUser && currentUser.role === 'teacher'"
-                    @click="openGcaDashboard()"
+                    @click="toggleClassroomGroupPanel"
                     class="classroom-panel-trigger classroom-gca-trigger"
-                    :class="{ 'has-stale-data': gcaDashboardStale }"
-                    title="打开协作学习分析">
+                    :aria-expanded="!classroomPanelCollapsed && classroomGroupPanel" aria-controls="classroom-rightpanel"
+                    :class="{ 'has-stale-data': gcaDashboardStale, 'is-active': !classroomPanelCollapsed && classroomGroupPanel }"
+                    title="打开群体分析">
                 <i :class="gcaDashboardLoading ? 'fas fa-spinner fa-spin' : 'fas fa-project-diagram'"></i>
                 <span>协作分析</span>
                 <em v-if="gcaWarningCount() > 0" class="gca-fab-badge">{{ gcaWarningCount() }}</em>
             </button>
+            <button v-for="tool in [{ title: '三维投入', icon: 'fas fa-layer-group' }, { title: '课堂提示', icon: 'fas fa-bell' }]"
+                    v-if="isTeacherRole"
+                    :key="tool.title" type="button" class="classroom-panel-trigger"
+                    :data-classroom-hint-anchor="tool.title === '课堂提示' ? 'true' : null"
+                    :class="{ 'is-active': classroomPlaceholderPanel === tool.title }"
+                    :aria-expanded="classroomPlaceholderPanel === tool.title"
+                    aria-controls="classroom-placeholder-panel"
+                    @click="toggleClassroomPlaceholderPanel(tool.title)">
+                <i :class="tool.icon" aria-hidden="true"></i>
+                <span>{{ tool.title }}</span>
+            </button>
+            <button v-if="isTeacherRole" type="button" class="classroom-panel-trigger disabled:opacity-50"
+                    @click="clusterViewpoints" :disabled="viewpointLoading">
+                <i :class="viewpointLoading ? 'fas fa-spinner fa-spin' : 'fas fa-vote-yea'" aria-hidden="true"></i>
+                <span>观点聚类投票</span>
+            </button>
         </nav>
+        <section v-if="classroomPlaceholderPanel" id="classroom-placeholder-panel" ref="classroomPlaceholderOverlay"
+                 :class="{ 'classroom-hint-overlay': classroomPlaceholderPanel === '课堂提示' }"
+                 class="classroom-rightpanel classroom-panel-overlay flex flex-col"
+                 :aria-label="classroomPlaceholderPanel">
+            <header v-if="classroomPlaceholderPanel !== '课堂提示'" class="p-3 classroom-tabbar classroom-overlay-tabs">
+                <div v-if="classroomPlaceholderPanel === '三维投入'" class="classroom-engagement-tabs" role="group" aria-label="投入维度">
+                    <button v-for="(label, index) in ['行为', '情感', '认知']" :key="label" type="button"
+                            :aria-pressed="classroomEngagementTab === index"
+                            @click="classroomEngagementTab = index">{{ label }}</button>
+                </div>
+                <h3 v-else class="flex-1 text-sm font-bold">{{ classroomPlaceholderPanel }}</h3>
+                <button type="button" class="classroom-panel-close" aria-label="关闭课堂面板"
+                        @click="classroomPlaceholderPanel = null">
+                    <i class="fas fa-times" aria-hidden="true"></i>
+                </button>
+            </header>
+            <!-- 待发送提示：服务端每 30 秒生成候选，教师确认后才下发 -->
+            <div v-if="classroomPlaceholderPanel === '课堂提示' && isTeacherRole" class="classroom-hint-inbox p-3">
+                <div class="flex items-center justify-between mb-2">
+                    <h4 class="insight-card-title">
+                        <i class="fas fa-paper-plane" style="color: var(--primary);"></i>待发送提示
+                        <span v-if="hintInbox.length" class="insight-tag-soft ml-1">{{ hintInbox.length }}</span>
+                    </h4>
+                    <div class="flex items-center gap-2">
+                        <button type="button" class="insight-icon-btn" title="刷新提示"
+                                :disabled="hintInboxLoading" @click="loadHintInbox()">
+                            <i class="fas" :class="hintInboxLoading ? 'fa-spinner fa-spin' : 'fa-sync-alt'"></i>
+                        </button>
+                        <button type="button" class="classroom-panel-close" aria-label="关闭课堂提示"
+                                @click="classroomPlaceholderPanel = null">
+                            <i class="fas fa-times" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </div>
+                <div v-if="hintInboxError" class="insight-alert error">
+                    <i class="fas fa-circle-exclamation mr-1"></i>{{ hintInboxError }}
+                </div>
+                <div v-else-if="!hintInbox.length" class="insight-empty">
+                    <i class="fas fa-inbox"></i>
+                    <p>暂无待发送提示；系统每 30 秒检查一次，教师确认后才会发给学生</p>
+                </div>
+                <div v-else class="space-y-2">
+                    <div v-for="item in hintInbox" :key="'hint-' + item.id" class="insight-action-card">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0">
+                                <p class="text-[11px] font-bold" style="color: var(--primary-dark);">{{ item.text }}</p>
+                                <p class="text-[9px] text-gray-400 mt-0.5">
+                                    {{ hintTargetLabel(item) }} · {{ item.trigger_reason }}
+                                </p>
+                            </div>
+                            <span class="insight-status-chip">{{ hintTypeLabel(item) }}</span>
+                        </div>
+                        <div class="flex gap-1 mt-2">
+                            <button type="button" class="insight-secondary-btn flex-1"
+                                    :disabled="hintBusy[item.id]" @click="ignoreHint(item)">
+                                <i class="fas fa-xmark"></i>忽略
+                            </button>
+                            <button type="button" class="insight-primary-btn flex-1"
+                                    :disabled="hintBusy[item.id]" @click="sendHint(item)">
+                                <i class="fas fa-paper-plane"></i>发送
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div v-if="hintHistory.length" class="mt-3 space-y-1">
+                    <p class="text-[9px] text-gray-400">最近已发送</p>
+                    <div v-for="item in hintHistory.slice(0, 5)" :key="'hint-h-' + item.id"
+                         class="flex items-center justify-between gap-2 text-[10px] text-gray-500">
+                        <span class="min-w-0 truncate">{{ item.text }}</span>
+                        <span class="shrink-0">{{ item.status === 'ignored' ? '已忽略' : hintResponseLabel(item.response) }}</span>
+                    </div>
+                </div>
+            </div>
+        </section>
         <div id="classroom-rightpanel" v-show="!classroomPanelCollapsed"
+             :class="{ 'classroom-group-overlay': classroomGroupPanel }"
              class="classroom-rightpanel classroom-panel-overlay flex flex-col">
             <!-- 标签页导航 -->
-            <div class="p-3 classroom-tabbar classroom-overlay-tabs">
+            <div v-if="!classroomGroupPanel" class="p-3 classroom-tabbar classroom-overlay-tabs">
                 <div class="flex flex-1 min-w-0 space-x-1">
-                    <button @click="switchToStatsTab"
-                            class="flex-1 py-2 px-2 rounded-lg text-xs font-bold transition-all"
-                            :class="classroomTab === 'stats' ? 'classroom-tab-active' : 'classroom-tab-inactive'">
-                        <i class="fas fa-chart-pie mr-1"></i>统计
-                    </button>
                     <button @click="classroomTab = 'chat'" 
                             class="flex-1 py-2 px-2 rounded-lg text-xs font-bold transition-all"
-                            :class="classroomTab === 'chat' ? 'classroom-tab-active' : 'classroom-tab-inactive'">
+                            :class="(classroomTab === 'chat' || (isTeacherRole && classroomTab === 'ai')) ? 'classroom-tab-active' : 'classroom-tab-inactive'">
                         <i class="fas fa-comment-dots mr-1"></i>对话
                     </button>
-                    <button @click="openAgentTab" 
+                    <button v-if="!isTeacherRole" @click="openAgentTab"
                             class="flex-1 py-2 px-2 rounded-lg text-xs font-bold transition-all"
                             :class="classroomTab === 'ai' ? 'classroom-tab-active' : 'classroom-tab-inactive'">
                         <i class="fas fa-robot mr-1"></i>AI
                     </button>
                 </div>
-                <button type="button" class="classroom-panel-close" @click="toggleClassroomPanel"
+                <button type="button" class="classroom-panel-close" @click="classroomPanelCollapsed = true"
                         aria-label="关闭课堂面板" title="关闭课堂面板">
                     <i class="fas fa-times" aria-hidden="true"></i>
                 </button>
             </div>
             
-            <!-- 实时统计模块 -->
-            <div v-show="classroomTab === 'stats'" class="classroom-stats-panel flex-1 min-h-0 overflow-y-auto p-4 bg-white">
+            <!-- 实时对话模块 -->
+            <div v-if="!classroomGroupPanel && (classroomTab === 'chat' || (isTeacherRole && classroomTab === 'ai'))" class="flex-1 flex flex-col min-h-0" style="position: relative;">
                 <button v-if="currentUser && currentUser.role === 'student'" type="button" class="student-detail-entry" @click="openStudentGca">
                     <span><i class="fas fa-user-graduate"></i> 查看完整课堂数据<small>我的表现、情绪记录与协作回顾</small></span>
                     <i class="fas fa-arrow-right" aria-hidden="true"></i>
                 </button>
-                <div class="flex justify-end items-center mb-4">
-                    <button @click="loadRealtimeStats" class="text-xs font-bold" style="color: var(--primary);">
-                        <i class="fas fa-sync-alt mr-1"></i>刷新
-                    </button>
-                </div>
-                <!-- 直接显示图表，不要loading遮罩 -->
-                <!-- 图表容器始终显示，避免v-show导致ECharts初始化失败 -->
-                <div class="space-y-4">
-
-                    <!-- 发言占比饼图 -->
-                    <div class="bg-white rounded-xl shadow-lg p-4" v-if="isTeacherRole">
-                        <h4 class="text-sm font-bold text-gray-700 mb-3 flex items-center">
-                            <i class="fas fa-chart-pie text-teal-600 mr-2"></i>发言占比
-                        </h4>
-                        <div id="pieChart" class="w-full h-56"></div>
-                    </div>
-                    
-                    <!-- 小组成员平均情绪值曲线 -->
-                    <div class="bg-white rounded-xl shadow-lg p-4" v-if="isTeacherRole">
-                        <h4 class="text-sm font-bold text-gray-700 mb-3 flex items-center">
-                            <i class="fas fa-chart-line text-teal-600 mr-2"></i>情绪趋势
-                        </h4>
-                        <div id="avgLearningChart" class="w-full h-56"></div>
-                    </div>
-
-                    <!-- 成员交互关系雷达图 -->
-                    
-                    <!-- 发言次数柱状图 -->
-                    <div class="bg-white rounded-xl shadow-lg p-4" v-if="isTeacherRole">
-                        <h4 class="text-sm font-bold text-gray-700 mb-3 flex items-center">
-                            <i class="fas fa-chart-bar text-green-500 mr-2"></i>发言次数
-                        </h4>
-                        <div id="barChart" class="w-full h-64"></div>
-                    </div>
-                    
-                    <!-- 个体情绪波动 -->
-                    <!-- 学生专属：我的发言次数 -->
-                    <div v-if="!isTeacherRole" class="bg-white rounded-xl shadow-lg p-4">
-                        <h4 class="text-sm font-bold text-gray-700 mb-3 flex items-center">
-                            <i class="fas fa-chart-column text-teal-600 mr-2"></i>我的发言次数
-                            <span class="text-[10px] text-gray-400 ml-2">按 2 分钟窗口统计</span>
-                        </h4>
-                        <div id="mySpeechChart" class="w-full h-48"></div>
-                    </div>
-
-                    <!-- 学生专属：我的课堂数据 -->
-                    <div v-if="!isTeacherRole" class="bg-white rounded-xl shadow-lg p-4">
-                        <h4 class="text-sm font-bold text-gray-700 mb-3 flex items-center">
-                            <i class="fas fa-gauge-high text-teal-600 mr-2"></i>我的课堂数据
-                        </h4>
-                        <div class="grid grid-cols-3 gap-2 text-center">
-                            <div class="rounded-lg p-2" style="background:#f2f8f5;">
-                                <div class="text-[10px] text-gray-400">我的发言</div>
-                                <div class="text-lg font-black" style="color:var(--primary-dark)">{{ mySpeechCount }}</div>
-                            </div>
-                            <div class="rounded-lg p-2" style="background:#f2f8f5;">
-                                <div class="text-[10px] text-gray-400">平均质量</div>
-                                <div class="text-lg font-black" style="color:var(--primary-dark)">{{ myAvgQuality }}</div>
-                            </div>
-                            <div class="rounded-lg p-2" style="background:#f2f8f5;">
-                                <div class="text-[10px] text-gray-400">占全组</div>
-                                <div class="text-lg font-black" style="color:var(--primary-dark)">{{ mySpeechShare }}</div>
-                            </div>
-                        </div>
-                        <p class="text-[10px] text-gray-400 mt-2">仅展示你自己的数据；群体统计在教师端查看。</p>
-                    </div>
-
-                    <div class="bg-white rounded-xl shadow-lg p-4" v-if="!isTeacherRole">
-                        <h4 class="text-sm font-bold text-gray-700 mb-3 flex items-center">
-                            <i class="fas fa-user text-teal-600 mr-2"></i>{{ currentUser && currentUser.role === 'teacher' ? '个体情绪' : '我的情绪' }}
-                        </h4>
-                        <!-- 成员选择（仅老师可见） -->
-                        <div v-if="currentUser && currentUser.role === 'teacher'" class="flex space-x-2 mb-3 overflow-x-auto pb-2">
-                            <button v-for="member in Object.keys(individualEmotions)" :key="member"
-                                    @click="selectedMember = member; $nextTick(() => renderIndividualEmotionChart())"
-                                    class="px-3 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition"
-                                    :class="selectedMember === member ? 'text-white shadow' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'"
-                                    :style="selectedMember === member ? 'background: linear-gradient(135deg, var(--accent-teal) 0%, var(--primary) 100%);' : ''">
-                                {{ member }}
-                            </button>
-                        </div>
-                        <div id="individualEmotionChart" class="w-full" style="height: 360px;"></div>
-                        <p class="text-xs text-gray-500 mt-2"><i class="fas fa-mouse-pointer mr-1"></i>点击图表上的点可播放该时刻的视频片段</p>
-                    </div>
-                    
-                    <!-- 群体情绪波动 -->
-                    
-                    <!-- 成员实时打分 -->
-                    <div class="bg-white rounded-xl shadow p-3 border border-gray-200" v-if="isTeacherRole">
-                        <h4 class="text-xs font-bold text-gray-700 mb-3 flex items-center">
-                            <i class="fas fa-star text-yellow-500 mr-2"></i>成员实时打分 <span class="text-[10px] text-gray-400 ml-2">(AI评分)</span>
-                        </h4>
-                        <div v-if="memberScores && memberScores.length > 0" class="space-y-3">
-                            <div v-for="(member, idx) in memberScores" :key="'score-'+idx" 
-                                 class="bg-white p-3 rounded-lg shadow-sm">
-                                <div class="flex items-center justify-between mb-2">
-                                    <div class="flex items-center space-x-2">
-                                        <div class="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-bold"
-                                             :class="idx === 0 ? 'bg-gradient-to-r from-yellow-400 to-orange-500' : idx === 1 ? 'bg-gradient-to-r from-gray-300 to-gray-400' : idx === 2 ? 'bg-gradient-to-r from-orange-300 to-orange-400' : 'bg-gradient-to-r from-blue-400 to-blue-500'">
-                                            {{ idx < 3 ? ['🥇','🥈','🥉'][idx] : idx + 1 }}
-                                        </div>
-                                        <div>
-                                            <span class="text-sm font-bold text-gray-700">{{ member.name }}</span>
-                                            <div class="text-[10px] text-gray-400">发言{{ member.speech_count }}次 · 交互{{ member.interaction_count }}次</div>
-                                        </div>
-                                    </div>
-                                    <div class="text-right">
-                                        <div class="text-xl font-black" :class="member.score >= 80 ? 'text-gray-800' : member.score >= 60 ? 'text-gray-800' : 'text-gray-800'">
-                                            {{ member.score }}<span class="text-xs">分</span>
-                                        </div>
-                                    </div>
-                                </div>
-                                <!-- 进度条 -->
-                                <div class="w-full h-2 bg-gray-200 rounded-full overflow-hidden mb-2">
-                                    <div class="h-full rounded-full transition-all duration-500" 
-                                         :style="{width: member.score + '%', background: member.score >= 80 ? 'linear-gradient(to right, var(--primary), var(--secondary))' : member.score >= 60 ? 'linear-gradient(to right, #F59E0B, #FBBF24)' : 'linear-gradient(to right, #EF4444, #F87171)'}">
-                                    </div>
-                                </div>
-                                <!-- AI评语 -->
-                                <div v-if="member.latest_feedback" class="px-2 py-1 rounded text-[10px] flex items-center" style="background: var(--primary-soft); color: var(--primary);">
-                                    <i class="fas fa-robot mr-1"></i>
-                                    <span>{{ member.latest_feedback }}</span>
-                                </div>
-                                <!-- 分项得分 -->
-                                <div class="flex justify-between text-[10px] text-gray-400 mt-2">
-                                    <span>质量:{{ member.avg_quality == null ? 50 : member.avg_quality }}</span>
-                                    <span>情绪:{{ member.avg_emotion == null ? 50 : member.avg_emotion }}</span>
-                                </div>
-                            </div>
-                        </div>
-                        <div v-else class="text-center py-4 text-gray-400 text-xs">
-                            <i class="fas fa-users mb-2"></i>
-                            <p>暂无打分数据</p>
-                        </div>
-                    </div>
-                    
-                    <!-- 视频播放器弹窗 -->
-                    <div v-if="playingVideo" class="fixed inset-0 bg-black bg-opacity-90 z-50 flex items-center justify-center" @click.self="closeVideoPlayer">
-                        <div class="relative max-w-4xl w-full p-4">
-                            <button @click="closeVideoPlayer" class="absolute top-2 right-2 text-white text-3xl hover:text-red-500 z-10">
-                                <i class="fas fa-times-circle"></i>
-                            </button>
-                            <div class="bg-gray-900 rounded-lg overflow-hidden">
-                                <video id="emotionVideoPlayer" controls class="w-full" style="max-height: 70vh;">
-                                    <source :src="playingVideo.video_path" type="video/webm">
-                                </video>
-                                <div class="p-4 bg-gray-800 text-white">
-                                    <p class="text-lg font-bold mb-2"><i class="fas fa-user-circle mr-2 text-blue-400"></i>{{ playingVideo.username }}</p>
-                                    <p class="text-sm mb-2"><i class="fas fa-comment-dots mr-2 text-green-400"></i>{{ playingVideo.text }}</p>
-                                    <p class="text-xs text-gray-400"><i class="far fa-clock mr-2"></i>{{ new Date(playingVideo.time).toLocaleString() }}</p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    <!-- 悬浮卡片（防误触） -->
-                    <div v-if="hoverCard.visible" 
-                         @click.self="closeHoverCard"
-                         class="fixed inset-0 z-40" 
-                         style="background: rgba(6, 95, 70, 0.16);">
-                        <div :style="{
-                            position: 'absolute',
-                            left: hoverCard.x + 'px',
-                            top: hoverCard.y + 'px',
-                            zIndex: 50
-                        }" 
-                        class="bg-emerald-50 rounded-xl shadow-2xl border-2 border-teal-500 p-4 w-80 animate-fade-in">
-                            <!-- 关闭按钮 -->
-                            <button @click="closeHoverCard" 
-                                    class="absolute top-2 right-2 text-gray-400 hover:text-red-500">
-                                <i class="fas fa-times"></i>
-                            </button>
-                            
-                            <!-- 时刻信息 -->
-                            <div class="mb-3">
-                                <h3 class="font-bold text-gray-800 mb-2 flex items-center">
-                                    <i class="fas fa-clock text-emerald-500 mr-2"></i>
-                                    时刻详情
-                                </h3>
-                                <div class="space-y-1 text-sm">
-                                    <p><span class="text-gray-500">成员:</span> <span class="font-bold">{{ hoverCard.data.username }}</span></p>
-                                    <p><span class="text-gray-500">时间:</span> {{ hoverCard.data.time }}</p>
-                                    <p><span class="text-gray-500">情绪:</span> <span class="px-2 py-0.5 bg-yellow-100 text-yellow-700 rounded">{{ hoverCard.data.emotion_type }}</span></p>
-                                </div>
-                            </div>
-                            
-                            <!-- 确认按钮（防误触的关键） -->
-                            <button @click="confirmViewVideo" 
-                                    class="w-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-bold py-3 px-4 rounded-lg shadow-lg transition flex items-center justify-center space-x-2 transform hover:scale-105">
-                                <i class="fas fa-play-circle text-xl"></i>
-                                <span>🎞️ 查看该时刻视频回放</span>
-                            </button>
-                        </div>
-                    </div>
-                    
-                    <!-- 视频播放器小弹窗（右下角） -->
-                    <div v-if="videoPlayer.visible" 
-                         class="fixed bottom-4 right-4 z-50 shadow-2xl rounded-lg overflow-hidden"
-                         style="width: 480px; max-width: 90vw; border: 1px solid #3E8E91;">
-                        <!-- 头部 -->
-                        <div class="px-4 py-2 flex items-center justify-between" style="background: linear-gradient(to right, #4BA3B0, #3E8E91);">
-                            <div class="flex items-center space-x-2 text-white">
-                                <i class="fas fa-play-circle"></i>
-                                <span class="font-bold text-sm">视频回放</span>
-                            </div>
-                            <button @click="closeVideoPlayer" 
-                                    class="text-white hover:opacity-80 transition-opacity duration-300 relative z-20">
-                                <i class="fas fa-times text-xl"></i>
-                            </button>
-                        </div>
-                        
-                        <!-- 加载提示 -->
-                        <div v-if="videoPlayer.loading" 
-                             class="absolute inset-0 flex items-center justify-center bg-black bg-opacity-70 z-10 pointer-events-none">
-                            <div class="text-center text-white">
-                                <i class="fas fa-spinner fa-spin text-3xl mb-2"></i>
-                                <p class="text-sm">加载中...</p>
-                            </div>
-                        </div>
-                        
-                        <!-- 视频播放器 -->
-                        <div class="bg-black">
-                            <video id="emotionVideoPlayer" 
-                                   controls 
-                                   class="w-full" 
-                                   style="max-height: 360px;">
-                                您的浏览器不支持视频播放
-                            </video>
-                        </div>
-                        
-                        <!-- 底部信息 -->
-                        <div class="px-4 py-2 text-white text-xs" style="background: linear-gradient(to right, #3E8E91, #2D6A6D);">
-                            <div class="flex items-center justify-between">
-                                <div>
-                                    <i class="fas fa-info-circle mr-1" style="color: #A8CDD0;"></i>
-                                    已跳转到 <span class="font-bold" style="color: #A8CDD0;">{{ videoPlayer.startTime }}</span> 秒
-                                </div>
-                                <button @click="closeVideoPlayer"
-                                        class="px-2 py-0.5 rounded text-white text-[11px] font-semibold hover-lift"
-                                        style="background: #2D6A6D; border: 1px solid #4BA3B0;">
-                                    关闭
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </div>  <!-- 关闭 v-else 的 space-y-4 -->
-            </div>  <!-- 关闭统计模块 -->
-            
-            <!-- 实时对话模块 -->
-            <div v-if="classroomTab === 'chat'" class="flex-1 flex flex-col min-h-0" style="position: relative;">
             <div class="overflow-y-auto p-5 space-y-4 bg-white insight-pane-fill" ref="chat">
                 <div v-for="(m, i) in displayMsgs" :key="messageRenderKey(m, i)" class="transition-all duration-500 chat-message">
                     <!-- 语音消息 -->
@@ -3277,7 +3084,7 @@
             </div>
             
             <!-- 历史记录模块 -->
-            <div v-if="classroomTab === 'history'" class="flex-1 overflow-y-auto p-5 bg-white" style="max-height: calc(100vh - 250px);">
+            <div v-if="!classroomGroupPanel && classroomTab === 'history'" class="flex-1 overflow-y-auto p-5 bg-white" style="max-height: calc(100vh - 250px);">
                 <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center">
                     <i class="fas fa-history mr-2" style="color: var(--primary);"></i>对话历史
                 </h3>
@@ -3303,7 +3110,7 @@
             </div>
 
             <!-- 自动总结模块 -->
-            <div v-if="classroomTab === 'summary'" class="flex-1 overflow-y-auto p-5 bg-white" style="max-height: calc(100vh - 250px);">
+            <div v-if="!classroomGroupPanel && classroomTab === 'summary'" class="flex-1 overflow-y-auto p-5 bg-white" style="max-height: calc(100vh - 250px);">
                 <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center">
                     <i class="fas fa-file-alt text-green-600 mr-2"></i>课堂总结
                 </h3>
@@ -3359,11 +3166,104 @@
                 </div>
             </div>
             
+            <section v-if="classroomGroupPanel && isTeacherRole" class="group-agent-chat">
+                <div class="insight-hero relative" style="padding-top: 1.75rem;">
+                    <button type="button" class="classroom-panel-close absolute top-1 right-1"
+                            aria-label="关闭群体分析" title="关闭群体分析" @click="classroomPanelCollapsed = true">
+                        <i class="fas fa-times" aria-hidden="true"></i>
+                    </button>
+                    <div class="insight-hero-main">
+                        <p class="insight-hero-kicker"><i class="fas fa-users-viewfinder mr-1"></i>本课整体</p>
+                        <h3 class="insight-hero-title">群体协作洞察</h3>
+                        <p class="insight-hero-sub">一屏结论 · 只给可执行的干预动作</p>
+                        <button type="button" class="insight-primary-btn mt-2"
+                                @click="openGcaDashboard()">查看 GCA 整体面板</button>
+                        <div class="insight-kpi-row">
+                            <div class="insight-kpi">
+                                <span class="k">参与学生</span>
+                                <span class="v"><span>{{ groupQuickStats.speakers }}</span><small>/{{ memberCount }}</small></span>
+                            </div>
+                            <div class="insight-kpi">
+                                <span class="k">发言条数</span>
+                                <span class="v"><span>{{ groupQuickStats.speeches }}</span></span>
+                            </div>
+                            <div class="insight-kpi">
+                                <span class="k">平均质量</span>
+                                <span class="v"><span>{{ groupQuickStats.avgQuality }}</span></span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="insight-ring" :style="{ '--pct': participationRate + '%' }">
+                        <div class="insight-ring-inner">
+                            <span class="num">{{ participationRate }}%</span>
+                            <span class="lab">参与率</span>
+                        </div>
+                    </div>
+                </div>
+                <section class="insight-card p-4 group-agent-card">
+                    <h4 class="insight-card-title"><i class="fas fa-bolt" aria-hidden="true"></i>问一句，拿结论 <span v-if="groupAgentDemoMode" class="gca-demo-badge">演示数据</span></h4>
+                    <div v-show="groupAgentTurns.length" ref="groupAgentThread" class="group-agent-thread" role="log" aria-label="群体分析问答">
+                        <article v-for="turn in groupAgentTurns" :key="turn.id" class="group-agent-turn">
+                            <div class="group-agent-question">{{ turn.question }}</div>
+                            <div class="group-agent-answer">
+                                <strong>群体分析</strong>
+                                <p v-if="turn.pending" role="status">正在分析课堂数据…</p>
+                                <div v-else-if="turn.error">
+                                    <p class="insight-alert error" role="alert">{{ turn.error }}</p>
+                                    <button type="button" class="insight-secondary-btn" :disabled="groupAgentLoading" @click="submitGroupAgentTurn(turn)">重试</button>
+                                </div>
+                                <template v-else-if="turn.analysis">
+                                    <p class="group-agent-text">{{ turn.analysis.summary }}</p>
+                                    <div v-for="(item, index) in turn.readings" :key="'reading-' + index" class="group-agent-reading">
+                                        {{ item.finding || item.reading }}
+                                        <details v-if="item.evidence && item.evidence.length" class="group-agent-evidence">
+                                            <summary @click="loadGroupAgentEvidence(item.evidence)">{{ item.evidence.length }} 条证据</summary>
+                                            <div v-for="ref in item.evidence" :key="ref" class="group-agent-source">
+                                                <strong>{{ describeGroupAgentEvidence(ref).label || ref }}</strong>
+                                                <p>{{ describeGroupAgentEvidence(ref).title }}</p>
+                                                <small>{{ describeGroupAgentEvidence(ref).meta }}</small>
+                                            </div>
+                                        </details>
+                                    </div>
+                                    <div v-if="turn.hints.length" class="group-agent-hints">
+                                        <strong>建议提示</strong>
+                                        <details v-for="(hint, index) in turn.hints" :key="'hint-' + index">
+                                            <summary @click="loadGroupAgentEvidence(hint.evidence)">{{ hint.target || '全组' }} · {{ hint.reason || '查看提示内容' }}</summary>
+                                            <p class="group-agent-text">{{ hint.text }}</p>
+                                            <div v-for="ref in hint.evidence || []" :key="ref" class="group-agent-source">
+                                                <strong>{{ describeGroupAgentEvidence(ref).label || ref }}</strong>
+                                                <p>{{ describeGroupAgentEvidence(ref).title }}</p>
+                                                <small>{{ describeGroupAgentEvidence(ref).meta }}</small>
+                                            </div>
+                                        </details>
+                                        <button v-if="!groupAgentDemoMode" type="button" class="insight-secondary-btn" @click="openGroupAgentHintInbox">前往待发送提示</button>
+                                    </div>
+                                </template>
+                            </div>
+                        </article>
+                    </div>
+                    <form class="group-agent-composer" @submit.prevent="submitGroupAgentTurn()">
+                        <div v-if="!groupAgentTurns.length" class="group-agent-prompts">
+                            <button v-for="question in presetQuestions"
+                                    :key="question" type="button" class="insight-preset-chip"
+                                    @click="groupAgentDraft = question">{{ question }}</button>
+                        </div>
+                        <label for="group-agent-question" class="sr-only">课堂分析问题</label>
+                        <textarea id="group-agent-question" v-model="groupAgentDraft" class="insight-agent-textarea"
+                                  :class="{ 'group-agent-followup': groupAgentTurns.length }"
+                                  :placeholder="groupAgentTurns.length ? '继续问 Agent…' : '输入课堂分析问题…'"></textarea>
+                        <button type="submit" class="insight-primary-btn w-full" :disabled="groupAgentLoading || !groupAgentDraft.trim()">
+                            <i class="fas" :class="groupAgentLoading ? 'fa-spinner fa-spin' : (groupAgentTurns.length ? 'fa-paper-plane' : 'fa-play')" aria-hidden="true"></i>
+                            {{ groupAgentLoading ? '分析中' : (groupAgentTurns.length ? '发送' : '分析群体') }}
+                        </button>
+                    </form>
+                </section>
+            </section>
             <!-- AI对话模块 -->
-            <div v-if="classroomTab === 'ai'" class="flex-1 flex flex-col bg-white min-h-0">
+            <div v-else-if="!isTeacherRole && classroomTab === 'ai'" class="flex-1 flex flex-col bg-white min-h-0">
 
 <!-- Agent 全部能力：并入 AI 页签 -->
-            <div v-if="classroomTab === 'ai'" class="insight-panel p-4">
+            <div v-if="classroomGroupPanel || classroomTab === 'ai'" class="insight-panel p-4">
                 
 
                 <!-- Agent 分析：教师=群体洞察（简），学生=我的学习画像（详） -->
@@ -3376,6 +3276,8 @@
                                 <p class="insight-hero-kicker"><i class="fas fa-users-viewfinder mr-1"></i>本课整体</p>
                                 <h3 class="insight-hero-title">群体协作洞察</h3>
                                 <p class="insight-hero-sub">一屏结论 · 只给可执行的干预动作</p>
+                                <button v-if="classroomGroupPanel" type="button" class="insight-secondary-btn mt-2"
+                                        @click="openGcaDashboard()">查看 GCA 整体面板</button>
                                 <div class="insight-kpi-row">
                                     <div class="insight-kpi">
                                         <span class="k">参与学生</span>
@@ -3419,58 +3321,6 @@
                                 <i class="fas" :class="agentLoading ? 'fa-spinner fa-spin' : 'fa-play'"></i>
                                 {{ agentLoading ? '分析中' : '分析群体' }}
                             </button>
-                        </div>
-
-                        <!-- 待发送提示：服务端每 30 秒生成候选，教师确认后才下发 -->
-                        <div v-if="isTeacherRole" class="insight-card p-4">
-                            <div class="flex items-center justify-between mb-2">
-                                <h4 class="insight-card-title">
-                                    <i class="fas fa-paper-plane" style="color: var(--primary);"></i>待发送提示
-                                    <span v-if="hintInbox.length" class="insight-tag-soft ml-1">{{ hintInbox.length }}</span>
-                                </h4>
-                                <button type="button" class="insight-icon-btn" title="刷新提示"
-                                        :disabled="hintInboxLoading" @click="loadHintInbox()">
-                                    <i class="fas" :class="hintInboxLoading ? 'fa-spinner fa-spin' : 'fa-sync-alt'"></i>
-                                </button>
-                            </div>
-                            <div v-if="hintInboxError" class="insight-alert error">
-                                <i class="fas fa-circle-exclamation mr-1"></i>{{ hintInboxError }}
-                            </div>
-                            <div v-else-if="!hintInbox.length" class="insight-empty">
-                                <i class="fas fa-inbox"></i>
-                                <p>暂无待发送提示；系统每 30 秒检查一次，教师确认后才会发给学生</p>
-                            </div>
-                            <div v-else class="space-y-2">
-                                <div v-for="item in hintInbox" :key="'hint-' + item.id" class="insight-action-card">
-                                    <div class="flex items-start justify-between gap-2">
-                                        <div class="min-w-0">
-                                            <p class="text-[11px] font-bold" style="color: var(--primary-dark);">{{ item.text }}</p>
-                                            <p class="text-[9px] text-gray-400 mt-0.5">
-                                                {{ hintTargetLabel(item) }} · {{ item.trigger_reason }}
-                                            </p>
-                                        </div>
-                                        <span class="insight-status-chip">{{ hintTypeLabel(item) }}</span>
-                                    </div>
-                                    <div class="flex gap-1 mt-2">
-                                        <button type="button" class="insight-secondary-btn flex-1"
-                                                :disabled="hintBusy[item.id]" @click="ignoreHint(item)">
-                                            <i class="fas fa-xmark"></i>忽略
-                                        </button>
-                                        <button type="button" class="insight-primary-btn flex-1"
-                                                :disabled="hintBusy[item.id]" @click="sendHint(item)">
-                                            <i class="fas fa-paper-plane"></i>发送
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                            <div v-if="hintHistory.length" class="mt-3 space-y-1">
-                                <p class="text-[9px] text-gray-400">最近已发送</p>
-                                <div v-for="item in hintHistory.slice(0, 5)" :key="'hint-h-' + item.id"
-                                     class="flex items-center justify-between gap-2 text-[10px] text-gray-500">
-                                    <span class="min-w-0 truncate">{{ item.text }}</span>
-                                    <span class="shrink-0">{{ item.status === 'ignored' ? '已忽略' : hintResponseLabel(item.response) }}</span>
-                                </div>
-                            </div>
                         </div>
 
                         <div v-if="agentLoading" class="insight-loading">
@@ -3592,12 +3442,6 @@
                                                 :disabled="agentIgnoring[index]"
                                                 @click="ignoreAgentAction(action, index)">
                                             <i class="fas fa-xmark"></i>{{ agentIgnoring[index] ? '忽略中' : '忽略' }}
-                                        </button>
-                                        <button type="button" class="insight-primary-btn flex-1"
-                                                :disabled="action.confirmed || action.ignored || agentConfirming[index]"
-                                                @click="confirmAgentAction(action, index)">
-                                            <i class="fas" :class="action.confirmed ? 'fa-circle-check' : 'fa-check'"></i>
-                                            {{ action.confirmed ? '已记录' : '确认记录' }}
                                         </button>
                                     </div>
                                 </div>
@@ -3854,16 +3698,7 @@
                                             @click="ignoreAgentAction(action, index)">
                                         <i class="fas fa-xmark"></i>{{ agentIgnoring[index] ? '忽略中' : '忽略' }}
                                     </button>
-                                    <button type="button" class="insight-primary-btn flex-1"
-                                            :disabled="action.confirmed || action.ignored || agentConfirming[index]"
-                                            @click="confirmAgentAction(action, index)">
-                                        <i class="fas" :class="action.confirmed ? 'fa-circle-check' : agentConfirming[index] ? 'fa-spinner fa-spin' : 'fa-check'"></i>
-                                        {{ action.confirmed ? '已确认并记录' : '确认并记录动作' }}
-                                    </button>
                                 </div>
-                                <p v-else class="text-[9px] text-gray-400 mt-3 text-center">
-                                    <i class="fas fa-lock mr-1"></i>确认与记录由教师完成
-                                </p>
                             </div>
                             <div v-if="isTeacherRole && agentActionHistory.length" class="insight-card p-4 space-y-2">
                                 <div class="flex items-center justify-between">
@@ -3914,13 +3749,13 @@
          之所以能把 v-if 收进组件里，是因为 resolveModal 本来就会把
          globalModal 复位成 { show: false, ... }，隐藏方式没有变。 -->
             <!-- AI 助手悬浮入口（所有页签可见） -->
-            <button v-if="pageState === 'classroom' && !classroomPanelCollapsed && classroomTab === 'ai'" type="button" class="ai-fab" :class="{ 'is-open': aiDrawerOpen }" @click="aiDrawerOpen = !aiDrawerOpen">
+            <button v-if="currentUser && currentUser.role === 'student' && pageState === 'classroom' && !classroomPanelCollapsed && !classroomGroupPanel && classroomTab === 'ai'" type="button" class="ai-fab" :class="{ 'is-open': aiDrawerOpen }" @click="aiDrawerOpen = !aiDrawerOpen">
                 <i class="fas" :class="aiDrawerOpen ? 'fa-xmark' : 'fa-wand-magic-sparkles'"></i>
                 <span>{{ aiDrawerOpen ? '收起助手' : 'AI 助手' }}</span>
             </button>
             <!-- AI 助手：右侧浮出窗口 -->
             <transition name="ai-drawer-fade">
-            <div v-if="aiDrawerOpen && pageState === 'classroom' && !classroomPanelCollapsed && classroomTab === 'ai'" class="ai-drawer" :style="aiDrawerStyle">
+            <div v-if="aiDrawerOpen && currentUser && currentUser.role === 'student' && pageState === 'classroom' && !classroomPanelCollapsed && !classroomGroupPanel && classroomTab === 'ai'" class="ai-drawer" :style="aiDrawerStyle">
                 <div class="ai-drawer-head" title="按住可拖动窗口" @mousedown="startAiDrawerDrag($event)">
                     <span class="flex items-center gap-2">
                         <i class="fas fa-robot" style="color:#2F6670;"></i>
@@ -4163,7 +3998,7 @@
     </transition>
 </script>
 
-<script src="/static/js/classroom-insights.js?v=analysis-20261127"></script>
-<script src="/static/js/app.js?v=student-entry-20261124"></script>
+<script src="/static/js/classroom-insights.js?v=hint-overlay-2"></script>
+<script src="/static/js/app.js?v=classroom-dialogue-tabs-20261212"></script>
 </body>
 </html>

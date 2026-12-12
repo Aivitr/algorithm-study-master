@@ -107,6 +107,9 @@ new Vue({
         classroomTab: 'chat',
         classroomPanelCollapsed: true,
         classroomPanelOpened: false,
+        classroomGroupPanel: false,
+        classroomPlaceholderPanel: null,
+        classroomEngagementTab: 0,
         // 用户信息
         currentUser: null,
         // 跨标签页会话锁：同一浏览器配置同时只允许一个账号在线
@@ -661,6 +664,9 @@ new Vue({
             if (state === 'classroom') {
                 this.classroomPanelCollapsed = true;
                 this.classroomPanelOpened = false;
+                this.classroomGroupPanel = false;
+                this.classroomPlaceholderPanel = null;
+                this.classroomEngagementTab = 0;
             }
 
             if (state === 'classroom' && this.meetingId) this.loadChatHistory();
@@ -718,38 +724,29 @@ new Vue({
     },
     methods: {
         // === 课堂统计标签页切换 ===
-        switchToStatsTab() {
-            this.classroomTab = 'stats';
-            // 等待 Vue 完成 DOM 更新（v-show 生效）
-            this.$nextTick(() => {
-                // 再等待一小段时间确保 CSS 过渡完成，容器完全可见
-                setTimeout(() => {
-                    this.loadRealtimeStats();
-                    this.loadEmotionDetails();
-                    if (!this.isTeacherRole) {
-                        if (this.currentUser) this.selectedMember = this.currentUser.username;
-                        this.$nextTick(() => {
-                            this.renderMySpeechChart();
-                            this.renderIndividualEmotionChart();
-                        });
-                    }
-                }, 100);
-            });
-        },
-        // 展开课堂浮层后，重新渲染可见的统计图表。
         toggleClassroomPanel() {
-            this.classroomPanelCollapsed = !this.classroomPanelCollapsed;
+            this.classroomPlaceholderPanel = null;
+            this.classroomPanelCollapsed = !this.classroomGroupPanel && !this.classroomPanelCollapsed;
+            this.classroomGroupPanel = false;
             if (this.classroomPanelCollapsed) return;
             if (!this.classroomPanelOpened) {
                 this.classroomPanelOpened = true;
                 this.classroomTab = 'chat';
             }
-            if (this.classroomTab !== 'stats') return;
-            this.$nextTick(() => {
-                this.renderStatsCharts();
-                this.renderEmotionCharts();
-                this.resizeStatsCharts();
-            });
+        },
+        toggleClassroomGroupPanel() {
+            if (!this.isTeacherRole) return;
+            this.classroomPlaceholderPanel = null;
+            this.classroomPanelCollapsed = this.classroomGroupPanel && !this.classroomPanelCollapsed;
+            this.classroomGroupPanel = true;
+            if (!this.classroomPanelCollapsed) {
+                this._hydrateAgentQuestion();
+                this.restoreStudentState();
+            }
+        },
+        toggleClassroomPlaceholderPanel(title) {
+            this.classroomPanelCollapsed = true;
+            this.classroomPlaceholderPanel = this.classroomPlaceholderPanel === title ? null : title;
         },
         // === 教师端 GCA 协作分析看板 ===
         async openGcaDashboard(meetingId = null) {
