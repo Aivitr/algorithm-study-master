@@ -105,7 +105,11 @@ new Vue({
         activeTab: 'home',
         // 课堂标签页: 'chat' | 'history' | 'summary' | 'ai'
         classroomTab: 'chat',
-        classroomPanelCollapsed: false,
+        classroomPanelCollapsed: true,
+        classroomPanelOpened: false,
+        classroomGroupPanel: false,
+        classroomPlaceholderPanel: null,
+        classroomEngagementTab: 0,
         // 用户信息
         currentUser: null,
         // 跨标签页会话锁：同一浏览器配置同时只允许一个账号在线
@@ -322,9 +326,6 @@ new Vue({
         // 新增: 教师小组监控
         activeGroups: [],
         viewingGroupId: null,  // 正在查看的小组
-        // 新增: 推荐资料
-        recommendedMaterials: [],
-        showMaterialsPanel: false,
         // 教师端专属数据
         teacherStats: { totalClasses: 0, totalStudents: 0, avgScore: null, riskGroups: 0 },
         teacherClasses: [],
@@ -660,6 +661,13 @@ new Vue({
         // 兜底：处于课堂内且 meetingId 就绪就补一次历史发言（loadChatHistory 内部幂等）
 
         pageState(state) {
+            if (state === 'classroom') {
+                this.classroomPanelCollapsed = true;
+                this.classroomPanelOpened = false;
+                this.classroomGroupPanel = false;
+                this.classroomPlaceholderPanel = null;
+                this.classroomEngagementTab = 0;
+            }
 
             if (state === 'classroom' && this.meetingId) this.loadChatHistory();
 
@@ -716,33 +724,29 @@ new Vue({
     },
     methods: {
         // === 课堂统计标签页切换 ===
-        switchToStatsTab() {
-            this.classroomTab = 'stats';
-            // 等待 Vue 完成 DOM 更新（v-show 生效）
-            this.$nextTick(() => {
-                // 再等待一小段时间确保 CSS 过渡完成，容器完全可见
-                setTimeout(() => {
-                    this.loadRealtimeStats();
-                    this.loadEmotionDetails();
-                    if (!this.isTeacherRole) {
-                        if (this.currentUser) this.selectedMember = this.currentUser.username;
-                        this.$nextTick(() => {
-                            this.renderMySpeechChart();
-                            this.renderIndividualEmotionChart();
-                        });
-                    }
-                }, 100);
-            });
-        },
-        // 窄屏折叠/展开右侧面板；展开时补渲染和 resize，避免隐藏期间尺寸为 0
         toggleClassroomPanel() {
-            this.classroomPanelCollapsed = !this.classroomPanelCollapsed;
+            this.classroomPlaceholderPanel = null;
+            this.classroomPanelCollapsed = !this.classroomGroupPanel && !this.classroomPanelCollapsed;
+            this.classroomGroupPanel = false;
             if (this.classroomPanelCollapsed) return;
-            this.$nextTick(() => {
-                this.renderStatsCharts();
-                this.renderEmotionCharts();
-                this.resizeStatsCharts();
-            });
+            if (!this.classroomPanelOpened) {
+                this.classroomPanelOpened = true;
+                this.classroomTab = 'chat';
+            }
+        },
+        toggleClassroomGroupPanel() {
+            if (!this.isTeacherRole) return;
+            this.classroomPlaceholderPanel = null;
+            this.classroomPanelCollapsed = this.classroomGroupPanel && !this.classroomPanelCollapsed;
+            this.classroomGroupPanel = true;
+            if (!this.classroomPanelCollapsed) {
+                this._hydrateAgentQuestion();
+                this.restoreStudentState();
+            }
+        },
+        toggleClassroomPlaceholderPanel(title) {
+            this.classroomPanelCollapsed = true;
+            this.classroomPlaceholderPanel = this.classroomPlaceholderPanel === title ? null : title;
         },
         // === 教师端 GCA 协作分析看板 ===
         async openGcaDashboard(meetingId = null) {
@@ -4135,14 +4139,6 @@ new Vue({
                     }
                 }
                                 
-                // === 9. 资料推荐 ===
-                else if (d.type === 'material_recommendation') {
-                    console.log('📚 收到资料推荐:', d);
-                    this.recommendedMaterials = d.materials || [];
-                    this.showMaterialsPanel = true;
-                    this.showClassroomHint('📚 推荐了 ' + this.recommendedMaterials.length + ' 份资料', 5000, { cooldownMs: this.classroomHintCooldownMs });
-                }
-
                 // === 10. 目标完成通知 ===
                 else if (d.type === 'goal_completed') {
                     console.log('🎯 目标完成:', d);

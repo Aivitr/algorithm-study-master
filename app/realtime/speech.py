@@ -465,39 +465,6 @@ def _run_realtime_speech_analysis(
             analysis_payload["quality_research"] = quality_research
         events.append(analysis_payload)
 
-        transcript_count = db.query(Transcript).filter(Transcript.meeting_id == meeting_id).count()
-
-        if transcript_count > 0 and transcript_count % 10 == 0:
-            print(f"[BOOK] 触发材料推荐: {transcript_count}条发言")
-            try:
-                recent_5 = (
-                    db.query(Transcript)
-                    .filter(Transcript.meeting_id == meeting_id)
-                    .order_by(Transcript.id.desc())
-                    .limit(5)
-                    .all()
-                )
-
-                if len(recent_5) >= 3:
-                    discussion_ctx = [
-                        {"username": t.user.username, "content": t.content}
-                        for t in reversed(recent_5)
-                        if getattr(t, "user", None)
-                    ]
-
-                    materials_result = llm.recommend_materials(discussion_ctx, meeting.topic)
-
-                    if materials_result.get("materials"):
-                        events.append(
-                            {
-                                "type": "material_recommendation",
-                                "materials": materials_result["materials"],
-                                "trigger_reason": materials_result.get("trigger_reason", ""),
-                            }
-                        )
-            except Exception as e:
-                print(f"[ERROR] 材料推荐失败: {e}")
-
         kg_counter[meeting_id] = kg_counter.get(meeting_id, 0) + 1
         if kg_counter[meeting_id] % 10 == 0:
             print("[WEB] 更新知识图谱...")

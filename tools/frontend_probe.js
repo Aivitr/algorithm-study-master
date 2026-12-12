@@ -408,14 +408,23 @@ const CLICKS = [
     el.click(); await tick();   // 同上（showAITutor 那个 .fixed.inset-0）
     return vm.showAITutor === false ? null : ['点了遮罩但 AI 辅导弹窗没关'];
   }],
-  // 窄屏才能看到的两个动作：面板折叠与学生退出。桌面 CSS 隐藏它们，
-  // 但接线必须在 DOM 里真实存在，否则手机上按钮会出现却没反应。
-  ['课堂（教师）点“收起面板” → 折叠右栏', '课堂（教师）', async () => {
-    const btn = [...doc.querySelectorAll('.classroom-mobile-only')]
-      .find(el => el.textContent.trim() === '收起面板');
-    if (!btn) return ['课堂顶部找不到“收起面板”'];
+  // 右栏改抽屉式浮层后的接线：默认收起，点工具条上的触发按钮展开，
+  // 点浮层右上角的关闭按钮收起。桌面 CSS 也可能隐藏触发条，但接线必须在
+  // DOM 里真实存在，否则换到窄屏就会出现按钮点了没反应。
+  ['课堂（教师）点“课堂对话” → 展开右栏', '课堂（教师）', async () => {
+    const btn = doc.querySelector('.classroom-panel-trigger');
+    if (!btn) return ['课堂里找不到“课堂对话”触发按钮'];
     btn.click(); await tick();
-    return vm.classroomPanelCollapsed === true ? null : ['点了“收起面板”但右栏状态没变'];
+    if (vm.classroomPanelCollapsed !== false) return ['点了“课堂对话”但右栏没有展开'];
+    const panel = doc.querySelector('#classroom-rightpanel');
+    if (!panel) return ['右栏容器 #classroom-rightpanel 不存在'];
+    return panel.style.display === 'none' ? ['右栏状态已展开，但 v-show 仍把它隐藏'] : null;
+  }],
+  ['课堂（教师）点“关闭课堂面板” → 收起右栏', '课堂（教师）', async () => {
+    const btn = doc.querySelector('.classroom-panel-close');
+    if (!btn) return ['浮层里找不到关闭按钮 .classroom-panel-close'];
+    btn.click(); await tick();
+    return vm.classroomPanelCollapsed === true ? null : ['点了关闭按钮但右栏没有收起'];
   }],
   ['课堂（学生）点“退出课堂” → 打开确认', '课堂（学生）', async () => {
     const btn = [...doc.querySelectorAll('.classroom-mobile-only')]

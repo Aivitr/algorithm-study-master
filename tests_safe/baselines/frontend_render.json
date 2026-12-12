@@ -25,20 +25,20 @@
       "length": 10225
     },
     "课堂（学生）": {
-      "hash": "043fbf3cf7dc3d74",
-      "length": 7437
+      "hash": "af4b2ac9fda21109",
+      "length": 4830
     },
     "课堂（教师）": {
-      "hash": "615b44edbfae308b",
-      "length": 7862
+      "hash": "617ebc30591d3cd1",
+      "length": 5967
     },
     "AI 辅导弹窗": {
-      "hash": "589256e679ffbc05",
-      "length": 7030
+      "hash": "eb48f50fed5b11fe",
+      "length": 7039
     },
     "进入课堂弹窗": {
-      "hash": "058dbd36d8625174",
-      "length": 10594
+      "hash": "98ff5dc93830435d",
+      "length": 10603
     },
     "小组报告弹窗": {
       "hash": "d4f196c64f16d3aa",
@@ -120,7 +120,10 @@
     "AI 辅导弹窗点遮罩 → 关": {
       "ok": true
     },
-    "课堂（教师）点“收起面板” → 折叠右栏": {
+    "课堂（教师）点“课堂对话” → 展开右栏": {
+      "ok": true
+    },
+    "课堂（教师）点“关闭课堂面板” → 收起右栏": {
       "ok": true
     },
     "课堂（学生）点“退出课堂” → 打开确认": {
@@ -156,6 +159,7 @@
   "collisions": [],
   "watch_keys": [
     "activeTab",
+    "classroomPlaceholderPanel",
     "classroomTab",
     "meetingId",
     "showKnowledgeGraph"
