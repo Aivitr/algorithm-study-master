@@ -4,6 +4,7 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from math import isfinite
 
+from gca_engine.engagement.multimodal.client import ModelClient, ModelError
 from gca_engine.engagement.multimodal.prompts.cognitive import COGNITIVE_PROMPT
 from gca_engine.engagement.multimodal.protocols import MultimodalResult, validate_timestamp
 from gca_engine.preprocessing.chinese import normalize_text
@@ -21,7 +22,11 @@ class CognitiveNoEvidence(ValueError):
 
 
 class CognitiveModelError(ValueError):
-    """模型请求或结果校验失败。"""
+    """模型请求或结果校验失败，保留已知的公共客户端错误码。"""
+
+    def __init__(self, message: str, *, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 def _prepare_turns(
@@ -73,7 +78,8 @@ def analyze_cognitive(
     utterances: Sequence[Utterance],
     original_text_by_id: Mapping[str, str],
     verified_speaker_by_id: Mapping[str, str],
-    request_model: Callable[[str, str, str], str],
+    request_model: Callable[[str, str, str], str] | None = None,
+    client: ModelClient | None = None,
     discussion_topic: str | None = None,
     task_requirements: str | None = None,
     discussion_context: str | None = None,
@@ -82,14 +88,19 @@ def analyze_cognitive(
     """本地认知接入点。调用方仅传入授权时间窗内的发言和已核实的归属。
 
     两个映射使用同一课堂的 Utterance.utterance_id。原文应来自对应的 Transcript.content，
-    身份映射只能来自调用方确认可靠的证据。request_model 是本地测试和适配接缝，
-    接收模型名、系统 Prompt、讨论数据 JSON，返回模型生成的 JSON 文本。
+    身份映射只能来自调用方确认可靠的证据。传入已配置的公共 client 执行纯文本请求，
+    或传入原有的 request_model 回调。回调接收模型名、系统 Prompt 和讨论数据 JSON，
+    返回模型生成的 JSON 文本。
     """
     validate_timestamp(timestamp)
     if not isinstance(meeting_id, str) or not meeting_id.strip():
         raise ValueError("meeting_id 必须为非空字符串")
     if not isinstance(student_id, str) or not student_id.strip():
         raise ValueError("student_id 必须为非空字符串")
+    if (client is None) == (request_model is None):
+        raise ValueError("client 和 request_model 必须且只能提供一个")
+    if client is not None and client.config.model != COGNITIVE_MODEL:
+        raise CognitiveModelError(f"认知模型须配置为 {COGNITIVE_MODEL}")
 
     turns = _prepare_turns(
         meeting_id, utterances, original_text_by_id, verified_speaker_by_id, round_by_id
@@ -108,17 +119,36 @@ def analyze_cognitive(
         "discussion_context": discussion_context,
         "utterances": turns,
     }
+    response: str | dict
     try:
-        raw = request_model(
-            COGNITIVE_MODEL, COGNITIVE_PROMPT, json.dumps(payload, ensure_ascii=False)
-        )
+        discussion_json = json.dumps(payload, ensure_ascii=False)
+        if client is not None:
+            response = client.complete_json(
+                COGNITIVE_PROMPT, discussion_json, required_fields=("analysis", "evidence")
+            )
+        else:
+            assert request_model is not None
+            response = request_model(COGNITIVE_MODEL, COGNITIVE_PROMPT, discussion_json)
     except TimeoutError:
         raise CognitiveModelError("认知模型请求超时") from None
+    except ModelError as exc:
+        if exc.code == "timeout":
+            message = "认知模型请求超时"
+        elif exc.code in ("invalid_json", "invalid_output"):
+            message = "认知模型返回无效 JSON 或未通过协议校验"
+        else:
+            message = "认知模型请求失败"
+        raise CognitiveModelError(message, code=exc.code) from None
     except Exception:
         raise CognitiveModelError("认知模型请求失败") from None
 
     try:
-        result = MultimodalResult.from_json(raw)
+        if client is not None and isinstance(response, dict):
+            result = MultimodalResult.from_dict(response)
+        elif client is None and isinstance(response, str):
+            result = MultimodalResult.from_json(response)
+        else:
+            raise ValueError("认知模型响应类型不符")
     except (ValueError, RecursionError):
         raise CognitiveModelError("认知模型返回无效 JSON 或未通过协议校验") from None
     if (result.dimension, result.student_id, result.timestamp) != (
