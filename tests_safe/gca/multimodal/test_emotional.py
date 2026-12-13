@@ -38,6 +38,7 @@ class ModelError(Exception):
         super().__init__(code)
         self.code = code
 
+
 #: 最小 JPEG / PNG 头。本模块只按文件头识别格式，不校验图片内容。
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg-body"
 PNG = b"\x89PNG\r\n\x1a\nfake-png-body"

@@ -59,14 +59,16 @@
 ```python
 from gca_engine.engagement.multimodal.client import ModelClient, ModelConfig, ModelError
 
-client = ModelClient(ModelConfig(
-    model=os.environ["GCA_EMOTIONAL_MODEL"],
-    base_url=os.environ["GCA_MODEL_BASE_URL"],
-    api_key_env="GCA_MODEL_API_KEY",   # 环境变量名，不是 Key 本身
-    max_images=6,                       # 视觉任务必须显式设置，默认 0
-    timeout=60,
-    max_retries=2,
-))
+client = ModelClient(
+    ModelConfig(
+        model=os.environ["GCA_EMOTIONAL_MODEL"],
+        base_url=os.environ["GCA_MODEL_BASE_URL"],
+        api_key_env="GCA_MODEL_API_KEY",  # 环境变量名，不是 Key 本身
+        max_images=6,  # 视觉任务必须显式设置，默认 0
+        timeout=60,
+        max_retries=2,
+    )
+)
 
 result = client.complete_json(
     system_prompt,

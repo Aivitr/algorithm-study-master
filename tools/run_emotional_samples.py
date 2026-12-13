@@ -317,9 +317,7 @@ def _summarize(payload: dict) -> str:
         label = record["result"]["analysis"]["emotion_label"]
         counts[label] = counts.get(label, 0) + 1
 
-    total_tokens = sum(
-        int((r["usage"] or {}).get("total_tokens") or 0) for r in records
-    )
+    total_tokens = sum(int((r["usage"] or {}).get("total_tokens") or 0) for r in records)
 
     lines = [
         f"- 样本组数：{total}（每组一名学生、若干帧）",
@@ -328,11 +326,7 @@ def _summarize(payload: dict) -> str:
         f"- 累计 token：{total_tokens}",
         "- 标签分布：" + ("、".join(f"{k}×{v}" for k, v in sorted(counts.items())) or "无"),
         "- 有证据比例："
-        + (
-            f"{sum(1 for r in ok if r['result']['evidence'])}/{len(ok)}"
-            if ok
-            else "0/0"
-        ),
+        + (f"{sum(1 for r in ok if r['result']['evidence'])}/{len(ok)}" if ok else "0/0"),
     ]
     return "\n".join(lines)
 
@@ -350,7 +344,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--api-key-env", default="GCA_MODEL_API_KEY")
     parser.add_argument("--model", default="qwen3.8-omni-flash", help="模型名兜底值")
     parser.add_argument("--timeout", type=float, default=60.0)
-    parser.add_argument("--allow-fallback", action="store_true", help="公共封装不可用时用标准库兜底")
+    parser.add_argument(
+        "--allow-fallback", action="store_true", help="公共封装不可用时用标准库兜底"
+    )
     args = parser.parse_args(argv)
 
     payload = run(args)
