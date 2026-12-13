@@ -36,7 +36,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
 import json
 import os
@@ -165,7 +164,8 @@ class UrllibJsonClient:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:300]
             raise FallbackError(
-                "rate_limited" if exc.code == 429 else "request_rejected", detail
+                "rate_limited" if exc.code == 429 else "request_rejected",
+                detail,
             ) from None
         except TimeoutError:
             raise FallbackError("timeout") from None
@@ -350,20 +350,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--api-key-env", default="GCA_MODEL_API_KEY")
     parser.add_argument("--model", default="qwen3.8-omni-flash", help="模型名兜底值")
     parser.add_argument("--timeout", type=float, default=60.0)
-    parser.add_argument(
-        "--allow-fallback",
-        action="store_true",
-        help="公共封装不可用（缺 openai）时用标准库兜底",
-    )
+    parser.add_argument("--allow-fallback", action="store_true", help="公共封装不可用时用标准库兜底")
     args = parser.parse_args(argv)
 
     payload = run(args)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / "results.json"
-    json_path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     summary = _summarize(payload)
     (out_dir / "summary.md").write_text(summary + "\n", encoding="utf-8")
