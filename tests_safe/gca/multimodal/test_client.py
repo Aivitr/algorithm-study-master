@@ -119,3 +119,29 @@ def test_retry_only_retryable_statuses(status, calls):
     with pytest.raises(ModelError):
         client.complete_json("system", "request")
     assert len(received) == calls
+
+
+@pytest.mark.parametrize(
+    ("options", "text", "images", "code"),
+    [
+        ({"timeout": 0}, "request", (), "invalid_config"),
+        ({"max_retries": 4}, "request", (), "invalid_config"),
+        ({}, " ", (), "invalid_input"),
+        ({}, "request", ("data:image/png;base64,dGVzdA==",), "unsupported_images"),
+        ({"max_images": 1}, "request", ("https://example.test/photo.png",), "invalid_image"),
+    ],
+)
+def test_rejects_invalid_input_before_transport(options, text, images, code):
+    def handler(_):
+        pytest.fail("Invalid input must not reach the model endpoint")
+
+    client = make_client(handler, **options)
+    with pytest.raises(ModelError) as exc:
+        client.complete_json("system", text, images=images)
+    assert exc.value.code == code
+
+
+def test_accepts_fenced_json_object():
+    response = completion('```json\n{"claims": []}\n```')
+    client = make_client(lambda _: httpx.Response(200, json=response))
+    assert client.complete_json("system", "request", required_fields=("claims",)) == {"claims": []}
