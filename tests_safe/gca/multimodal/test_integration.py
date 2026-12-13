@@ -123,3 +123,27 @@ def test_dimension_value_error_becomes_error_envelope():
     assert results["cognitive"]["status"] == "error"
     assert results["cognitive"]["evidence"] == []
     assert results["behavioral"]["status"] == "success"
+
+
+def test_timestamp_variants_count_as_same_instant():
+    with_micros = NOW.replace(microsecond=123456).isoformat()
+    truncated = {**dimension("behavioral"), "timestamp": NOW.replace(microsecond=0).isoformat()}
+    results = analyze_multimodal(
+        meeting_id="117",
+        student_id="52",
+        timestamp=NOW.replace(microsecond=123456),
+        behavioral=lambda: truncated,
+    )["dimensions"]
+    assert with_micros != truncated["timestamp"]
+    assert results["behavioral"]["status"] == "success"
+
+
+def test_different_instant_is_rejected():
+    shifted = {**dimension("behavioral"), "timestamp": "2026-12-10T00:01:00+00:00"}
+    results = analyze_multimodal(
+        meeting_id="117",
+        student_id="52",
+        timestamp=NOW,
+        behavioral=lambda: shifted,
+    )["dimensions"]
+    assert results["behavioral"]["status"] == "error"

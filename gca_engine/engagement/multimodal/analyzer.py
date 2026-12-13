@@ -30,6 +30,23 @@ def _as_dict(result: Any) -> dict[str, Any] | None:
     return None
 
 
+def _same_instant(returned: object, expected: str) -> bool:
+    """Compare envelope timestamps as instants, tolerating format differences.
+
+    各维度模块可能截断到秒、使用 ``Z`` 或偏移量写法；解析后相差不足一秒
+    视为同一分析时刻，超过一秒视为时间错位。无法解析的返回值按不一致处理。
+    """
+    if returned == expected:
+        return True
+    try:
+        if isinstance(returned, str):
+            delta = datetime.fromisoformat(returned) - datetime.fromisoformat(expected)
+            return abs(delta.total_seconds()) < 1.0
+    except (TypeError, ValueError):
+        pass
+    return False
+
+
 def analyze_multimodal(
     *,
     meeting_id: str,
@@ -63,7 +80,7 @@ def analyze_multimodal(
                 not isinstance(result, dict)
                 or result.get("dimension") != name
                 or result.get("student_id") != student_id
-                or result.get("timestamp") != timestamp_text
+                or not _same_instant(result.get("timestamp"), timestamp_text)
                 or result.get("status") not in ("success", "no_input", "error")
                 or not isinstance(result.get("analysis"), dict)
                 or not isinstance(result.get("evidence"), list)
