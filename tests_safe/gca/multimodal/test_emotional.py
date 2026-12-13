@@ -73,9 +73,7 @@ def payload(label="interest", description="目光跟随发言者", evidence=None
 
 class TestSuccessPath:
     def test_正常分析返回统一结构(self):
-        result = analyze_emotional_multimodal(
-            "u001", [JPEG], client=FakeClient(payload())
-        )
+        result = analyze_emotional_multimodal("u001", [JPEG], client=FakeClient(payload()))
 
         assert result["status"] == STATUS_SUCCESS
         assert result["dimension"] == "emotional"
@@ -86,18 +84,14 @@ class TestSuccessPath:
         assert "error" not in result
 
     def test_结果包含全部必填字段(self):
-        result = analyze_emotional_multimodal(
-            "u001", [JPEG], client=FakeClient(payload())
-        )
+        result = analyze_emotional_multimodal("u001", [JPEG], client=FakeClient(payload()))
         for field in PROTOCOL_FIELDS:
             assert field in result, f"缺少必填字段 {field}"
 
     def test_结果可序列化(self):
         import json
 
-        result = analyze_emotional_multimodal(
-            "u001", [JPEG], client=FakeClient(payload())
-        )
+        result = analyze_emotional_multimodal("u001", [JPEG], client=FakeClient(payload()))
         assert "interest" in json.dumps(result, ensure_ascii=False)
 
     @pytest.mark.parametrize(
@@ -111,9 +105,7 @@ class TestSuccessPath:
         ],
     )
     def test_中文标签被收敛到规范标签(self, raw, expected):
-        result = analyze_emotional_multimodal(
-            "u001", [JPEG], client=FakeClient(payload(label=raw))
-        )
+        result = analyze_emotional_multimodal("u001", [JPEG], client=FakeClient(payload(label=raw)))
         assert result["status"] == STATUS_SUCCESS
         assert result["analysis"]["emotion_label"] == expected
 
@@ -249,9 +241,7 @@ class TestAbnormalPath:
         assert "连接超时" in result["error"]["message"]
 
     def test_返回非字典判为错误(self):
-        result = analyze_emotional_multimodal(
-            "u001", [JPEG], client=FakeClient(payload="不是字典")
-        )
+        result = analyze_emotional_multimodal("u001", [JPEG], client=FakeClient(payload="不是字典"))
         assert result["status"] == STATUS_ERROR
         assert result["error"]["code"] == "invalid_model_output"
 

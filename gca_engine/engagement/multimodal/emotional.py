@@ -239,7 +239,12 @@ def _normalize_evidence(raw: Any, limit: int) -> list[str]:
 
 
 def _iso_timestamp(value: datetime | str | None) -> str:
-    """统一成 ISO 8601 字符串。"""
+    """统一成 ISO 8601 字符串，精度到秒。
+
+    约定：本函数把时间**截断到秒**（``timespec="seconds"``），不保留微秒。
+    PR #118 的编排入口已知晓这一点，按"解析后时刻比较、不足一秒视为同级"适配，
+    因此两侧不需要对齐微秒。若将来要求亚秒精度，改这里并同步编排入口。
+    """
     if value is None:
         return datetime.now().astimezone().isoformat(timespec="seconds")
     if isinstance(value, datetime):

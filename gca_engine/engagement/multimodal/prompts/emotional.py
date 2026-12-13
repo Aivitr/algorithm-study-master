@@ -161,7 +161,7 @@ MAX_FRAMES = 6
 OUTPUT_FIELDS: Final[tuple[str, ...]] = ("emotion_label", "description", "evidence")
 
 
-SYSTEM_PROMPT = f"""你是一名课堂小组讨论的观察记录员，只负责描述"画面中能直接观察到什么"。
+SYSTEM_PROMPT = """你是一名课堂小组讨论的观察记录员，只负责描述"画面中能直接观察到什么"。
 
 你的输入是一名学生在一段连续视频切片中的若干帧画面（按时间顺序给出）。
 
@@ -205,7 +205,7 @@ SYSTEM_PROMPT = f"""你是一名课堂小组讨论的观察记录员，只负责
 
 输出格式：**只输出一个 JSON 对象**，不要 Markdown 代码块，不要任何解释文字。
 
-{{"emotion_label": "九类标签之一", "description": "对当前可观察情绪表现的简短描述", "evidence": ["一条可观察的情绪表现依据"]}}
+{"emotion_label": "九类标签之一", "description": "对当前可观察情绪表现的简短描述", "evidence": ["一条可观察的情绪表现依据"]}
 """
 
 
@@ -235,7 +235,7 @@ def build_user_prompt(
     context_block = ""
     if discussion_context:
         context_block = CONTEXT_BLOCK_TEMPLATE.format(
-            discussion_context=str(discussion_context).strip()
+            discussion_context=str(discussion_context).strip(),
         )
     return USER_PROMPT_TEMPLATE.format(
         student_id=student_id,
