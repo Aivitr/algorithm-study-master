@@ -85,3 +85,43 @@ output = analyze_behavioral(
 | 锁定 Python 3.12 / FastAPI 0.163.1 环境的应用层复测 | 镜像连接被拒，未执行 |
 
 `python -m pytest tests_safe/gca -q` 本轮复测 369 通过，含 34 项多模态专项测试，4 条既有警告。多模态代码和测试通过 Ruff 检查。真实模型调用、课堂样本人工核验、三维与 Hint 端到端联调仍未执行。
+
+## 2026-12-13 同步与接口适配轮次
+
+### 远端与 PR 核实
+
+- `origin/feat/gca` 已含 PR #114（公共模型 API），本分支已合并同步（`a7c6dbe`），
+  唯一冲突为 `test_client.py` add/add，采用上游最终版（其测试为超集）。
+- 岳柔 PR #116（情感）：代码与测试完整，本地 67 项多模态测试通过；
+  CI quality 失败，原因为 2 个可自动修复的 ruff 错误
+  （`prompts/emotional.py` F541 多余 f 前缀、`tools/run_emotional_samples.py`
+  F401 未使用 import），已作为 review 意见反馈。
+- 葛艾蓝 PR #117（认知 + 统一协议）：CI 全绿，本地 163 项多模态测试通过；
+  分支与 feat/gca 零落后、干净合并。协议 envelope 六字段与本模块一致。
+- 两个成员分支经 `git merge-tree` 验证均可无冲突合并入 feat/gca。
+
+### 编排入口适配
+
+- `analyzer.py` 新增适配：维度结果支持 dataclass 形态（`to_dict()` 转换，兼容
+  认知模块的 `MultimodalResult`）；维度调用异常除 `ModelError` 外新增
+  `ValueError` 族处理，按异常类名沿 MRO 识别 `*NoInput` 映射为
+  `no_input`，其余映射为 `error`，不吞未知异常。
+- `test_integration.py` 新增 3 项用例覆盖 dataclass 转换、no_input 映射与
+  一般 ValueError 映射。
+
+### 依赖声明
+
+- `pyproject.toml` 增加 `pillow` 直接依赖并重生成 `uv.lock`
+  （pillow 此前仅作为 imageio 的传递依赖存在）；CI 的
+  `uv sync --only-group lint --no-install-project --frozen` 本地验证通过。
+
+### 测试记录（本轮）
+
+| 检查 | 结果 |
+| --- | --- |
+| `pytest tests_safe/gca/multimodal -q` | 43 通过（client 22 + 行为 11 + 集成 10） |
+| `pytest tests_safe/gca -q` | 378 通过，4 条既有警告 |
+| `ruff check .` / `ruff format --check .` | 通过 |
+| `mypy gca_engine/engagement/multimodal/` | 通过 |
+
+真实模型调用与课堂样本人工核验仍受密钥与样本授权限制，未执行。

@@ -6,7 +6,28 @@ from typing import Any
 
 from .client import ModelError
 
-DimensionCall = Callable[[], dict[str, Any]]
+DimensionCall = Callable[[], Any]
+
+
+def _is_no_input_error(exc: BaseException) -> bool:
+    """Detect a dimension module's no-input signal without importing it.
+
+    认知模块没有可用文本时抛 ``CognitiveNoInput``，其余失败抛
+    ``CognitiveModelError``；两者都是 ValueError 子类，通过类名沿 MRO
+    识别，避免编排入口依赖尚未合入的具体模块。
+    """
+    return any(cls.__name__.endswith("NoInput") for cls in type(exc).__mro__)
+
+
+def _as_dict(result: Any) -> dict[str, Any] | None:
+    """Accept dict envelopes and dataclass-like results (e.g. MultimodalResult)."""
+    if isinstance(result, dict):
+        return result
+    if hasattr(result, "to_dict") and callable(result.to_dict):
+        converted = result.to_dict()
+        if isinstance(converted, dict):
+            return converted
+    return None
 
 
 def analyze_multimodal(
@@ -27,16 +48,17 @@ def analyze_multimodal(
         ("behavioral", behavioral),
         ("cognitive", cognitive),
     ):
+        fallback_status = "error" if analyze else "no_input"
         fallback = {
             "dimension": name,
             "student_id": student_id,
             "timestamp": timestamp_text,
-            "status": "error" if analyze else "no_input",
+            "status": fallback_status,
             "analysis": {},
             "evidence": [],
         }
         try:
-            result = analyze() if analyze else fallback
+            result = _as_dict(analyze()) if analyze else fallback
             if (
                 not isinstance(result, dict)
                 or result.get("dimension") != name
@@ -49,6 +71,11 @@ def analyze_multimodal(
                 result = fallback
         except ModelError:
             result = fallback
+        except ValueError as exc:
+            if _is_no_input_error(exc):
+                result = {**fallback, "status": "no_input"}
+            else:
+                result = fallback
         dimensions[name] = result
 
     return {

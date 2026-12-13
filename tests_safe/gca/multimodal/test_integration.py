@@ -1,3 +1,4 @@
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
@@ -17,6 +18,29 @@ def dimension(name, student="52"):
         "analysis": {},
         "evidence": [{"description": "证据"}],
     }
+
+
+@dataclass
+class FakeResult:
+    """模拟认知模块返回的 MultimodalResult 形态。"""
+
+    dimension: str
+    student_id: str
+    timestamp: str
+    status: str
+    analysis: dict
+    evidence: list
+
+    def to_dict(self):
+        return asdict(self)
+
+
+class CognitiveNoInput(ValueError):
+    pass
+
+
+class CognitiveModelError(ValueError):
+    pass
 
 
 def analyze(student="52", **calls):
@@ -69,3 +93,33 @@ def test_no_trigger_does_not_attach_evidence():
         )
         == candidate
     )
+
+
+def test_dataclass_dimension_result_is_converted():
+    dataclass_result = FakeResult(
+        dimension="cognitive",
+        student_id="52",
+        timestamp=NOW.isoformat(),
+        status="success",
+        analysis={"cognitive_types": []},
+        evidence=[],
+    )
+    results = analyze(cognitive=lambda: dataclass_result)["dimensions"]
+    assert isinstance(results["cognitive"], dict)
+    assert results["cognitive"]["dimension"] == "cognitive"
+    assert results["cognitive"]["status"] == "success"
+    assert results["cognitive"]["analysis"] == {"cognitive_types": []}
+
+
+def test_no_input_exception_becomes_no_input_envelope():
+    results = analyze(cognitive=Mock(side_effect=CognitiveNoInput()))["dimensions"]
+    assert results["cognitive"]["status"] == "no_input"
+    assert results["cognitive"]["evidence"] == []
+    assert results["behavioral"]["status"] == "success"
+
+
+def test_dimension_value_error_becomes_error_envelope():
+    results = analyze(cognitive=Mock(side_effect=CognitiveModelError("失败")))["dimensions"]
+    assert results["cognitive"]["status"] == "error"
+    assert results["cognitive"]["evidence"] == []
+    assert results["behavioral"]["status"] == "success"
