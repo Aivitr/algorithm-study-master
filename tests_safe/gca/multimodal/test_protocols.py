@@ -7,6 +7,7 @@ import pytest
 from gca_engine.engagement.multimodal.protocols import (
     ANALYSIS_STATUSES,
     BEHAVIOR_TYPES,
+    EMOTION_LABELS,
     HINT_INPUT_FIELDS,
     HintOutput,
     MultimodalResult,
@@ -60,6 +61,39 @@ def test_success_result_round_trip(dimension):
     result = MultimodalResult.from_json(json.dumps(payload))
     assert result.to_dict() == payload
     assert MultimodalResult.from_dict(result.to_dict()) == result
+
+
+def test_emotional_labels_match_emotional_module():
+    # 词表取自情感模块 PR #116，协议分支可独立运行。
+    assert set(EMOTION_LABELS) == {
+        "interest",
+        "enjoyment",
+        "confusion",
+        "frustration",
+        "boredom",
+        "anxiety",
+        "sadness",
+        "anger",
+        "neutral",
+    }
+
+
+def test_emotional_neutral_round_trip_without_evidence():
+    payload = _result("emotional")
+    payload["analysis"] = {"emotion_label": "neutral", "description": "无明显情绪表现"}
+    payload["evidence"] = []
+    assert MultimodalResult.from_json(json.dumps(payload)).to_dict() == payload
+
+
+def test_emotional_no_input_envelope():
+    # 仅检查情感模块当前样例的外层，内部空值形式待三维负责人确认。
+    payload = _result("emotional")
+    payload["status"] = "no_input"
+    payload["analysis"] = {"emotion_label": None, "description": "没有可用画面帧"}
+    payload["evidence"] = []
+    validate_result_envelope(payload)
+    with pytest.raises(ValueError, match="非成功状态"):
+        MultimodalResult.from_dict(payload)
 
 
 @pytest.mark.parametrize("dimension", ["emotional", "behavioral", "cognitive"])
