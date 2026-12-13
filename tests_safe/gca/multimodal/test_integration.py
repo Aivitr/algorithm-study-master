@@ -147,3 +147,52 @@ def test_different_instant_is_rejected():
         behavioral=lambda: shifted,
     )["dimensions"]
     assert results["behavioral"]["status"] == "error"
+
+
+def test_real_multimodal_result_dataclass_is_accepted():
+    from gca_engine.engagement.multimodal.protocols import MultimodalResult
+
+    result = MultimodalResult(
+        dimension="cognitive",
+        student_id="52",
+        timestamp=NOW.isoformat(),
+        status="success",
+        analysis={
+            "cognitive_types": ["questioning"],
+            "description": "追问实验结果差异",
+        },
+        evidence=[
+            {
+                "original_text": "为什么两组实验结果不同？",
+                "cognitive_type": "questioning",
+                "description": "明确询问两组结果出现差异的原因",
+            }
+        ],
+    )
+    cognitive = analyze_multimodal(
+        meeting_id="117",
+        student_id="52",
+        timestamp=NOW,
+        behavioral=lambda: dimension("behavioral"),
+        cognitive=lambda: result,
+    )["dimensions"]["cognitive"]
+    assert cognitive["status"] == "success"
+    assert cognitive["analysis"]["cognitive_types"] == ["questioning"]
+
+
+def test_real_cognitive_no_input_maps_to_no_input():
+    from gca_engine.engagement.multimodal.cognitive import analyze_cognitive
+
+    def cognitive():
+        analyze_cognitive(
+            meeting_id="117",
+            student_id="52",
+            timestamp=NOW.isoformat(),
+            utterances=[],
+            original_text_by_id={},
+            verified_speaker_by_id={},
+            request_model=Mock(),
+        )
+
+    results = analyze(cognitive=cognitive)["dimensions"]
+    assert results["cognitive"]["status"] == "no_input"
