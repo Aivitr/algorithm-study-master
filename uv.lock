@@ -129,6 +129,7 @@ dependencies = [
     { name = "opencv-python" },
     { name = "oss2" },
     { name = "pandas" },
+    { name = "pillow" },
     { name = "pyannote-audio" },
     { name = "pymssql" },
     { name = "python-multipart" },
@@ -200,6 +201,7 @@ requires-dist = [
     { name = "opencv-python" },
     { name = "oss2" },
     { name = "pandas" },
+    { name = "pillow" },
     { name = "pyannote-audio" },
     { name = "pymssql" },
     { name = "python-multipart" },
@@ -2655,6 +2657,7 @@ wheels = [
 name = "regex"
 version = "2026.11.15"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/cf/e7/67c67920a3b5183388e0853a0a564a4bf60f2dd190a4e7626f5dad2fed62/regex-2026.11.15.tar.gz", hash = "sha256:d6ec7e29e62ebf93ab2a593d1137022b6025497d8610e5cb666d52f9ee5bb0ce", size = 419660, upload-time = "2026-11-15T17:04:15.71Z" }
 wheels = [
     { url = "https://pypi.tuna.tsinghua.edu.cn/packages/ad/3c/2db3f3e7d56d2669a2b13d6ecf62004a2f0a0c46350c18b802326b1b06fb/regex-2026.11.15-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:fd90d5f29b349833fd692860ecdea1a9e6fd24127582b96234bfae15c1ae18ae", size = 498842, upload-time = "2026-11-15T17:01:58.536Z" },
     { url = "https://pypi.tuna.tsinghua.edu.cn/packages/f3/9e/87e38f99c74ff7a1e0d7783c1edbb36b0013ea073ca532a61e7238447a3e/regex-2026.11.15-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:81130194b54191230abe0bc57f15f70f18147d1c1c7c237f85e6a2425c1c0445", size = 297164, upload-time = "2026-11-15T17:01:59.749Z" },
