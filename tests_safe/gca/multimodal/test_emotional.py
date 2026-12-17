@@ -346,3 +346,19 @@ class TestEmotionLogAdapter:
     def test_无输入结果不入库(self):
         empty = {"status": STATUS_NO_INPUT, "analysis": {"emotion_label": None}}
         assert to_emotion_log_fields(empty) is None
+
+
+def test_failure_does_not_echo_provider_payload():
+    result = analyze_emotional_multimodal(
+        "u001", [JPEG], client=FakeClient(error=RuntimeError("private-payload"))
+    )
+    assert result["status"] == STATUS_ERROR
+    assert "private-payload" not in str(result)
+
+
+def test_empty_description_is_not_success():
+    result = analyze_emotional_multimodal(
+        "u001", [JPEG], client=FakeClient(payload(description=" "))
+    )
+    assert result["status"] == STATUS_ERROR
+    assert result["error"]["code"] == "invalid_description"

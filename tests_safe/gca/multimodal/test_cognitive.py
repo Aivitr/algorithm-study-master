@@ -342,3 +342,10 @@ def test_classroom_instruction_is_data_and_cannot_override_validated_structure()
     assert injection not in prompt
     assert "待分析数据" in prompt
     assert json.loads(raw)["utterances"][1]["original_text"] == injection
+
+
+@pytest.mark.parametrize("status", ["no_input", "error"])
+def test_model_cannot_supply_local_failure_status(status):
+    payload = {**_output(), "status": status, "analysis": {}}
+    with pytest.raises(CognitiveModelError):
+        _analyze(request_model=Mock(return_value=json.dumps(payload)))

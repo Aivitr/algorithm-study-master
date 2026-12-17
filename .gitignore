@@ -51,3 +51,7 @@ _before_*.py
 # 规则留着不是因为还有文件，而是因为**这一类文件带凭据**——
 # 将来真有人再写一份本机叠加文件，它不该有进仓库的默认路径。
 docker-compose.local-mssql.yml
+
+# Local model credentials and unredacted classroom materials
+*apiKey*.csv
+/分工/

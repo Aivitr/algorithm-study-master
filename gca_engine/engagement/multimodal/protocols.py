@@ -147,8 +147,8 @@ def _validate_dimension_content(dimension: str, analysis: dict, evidence: list) 
             _check_fields(item, evidence_fields, "evidence 项")
             if item["behavior_type"] not in BEHAVIOR_TYPES:
                 raise ValueError("behavior_type 不在行为枚举中")
-            if item["frame_index"] < 0:
-                raise ValueError("行为 evidence.frame_index 不能为负数")
+            if item["frame_index"] < 1:
+                raise ValueError("行为 evidence.frame_index 必须从 1 开始")
             if not item["timestamp"].strip() or not item["description"].strip():
                 raise ValueError("行为 evidence 必须包含帧时间位置和行为描述")
         return
@@ -183,7 +183,9 @@ class MultimodalResult:
     def _validate(self) -> None:
         validate_result_envelope(vars(self))
         if self.status != "success":
-            raise ValueError("非成功状态目前只支持外层校验，详细结构待团队确认")
+            if self.analysis or self.evidence:
+                raise ValueError("非成功状态要求空对象 analysis 和空数组 evidence")
+            return
         _validate_dimension_content(self.dimension, self.analysis, self.evidence)
 
     @classmethod
