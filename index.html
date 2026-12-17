@@ -13,7 +13,7 @@
     <link href="/static/vendor/tailwind-2.2.19.min.css" rel="stylesheet">
     <link href="/static/vendor/fontawesome/6.0.0/css/all.min.css" rel="stylesheet">
     <link href="/static/css/app.css?v=classroom-rail-centered-1" rel="stylesheet">
-    <link href="/static/css/classroom-insights.css?v=overlay-pop-2" rel="stylesheet">
+    <link href="/static/css/classroom-insights.css?v=student-rail-1" rel="stylesheet">
 </head>
 <body class="text-gray-800 h-screen flex flex-col font-sans">
 
@@ -2894,7 +2894,7 @@
                 <em v-if="gcaWarningCount() > 0" class="gca-fab-badge">{{ gcaWarningCount() }}</em>
             </button>
             <button v-for="tool in [{ title: '三维投入', icon: 'fas fa-layer-group' }, { title: '课堂提示', icon: 'fas fa-bell' }]"
-                    v-if="isTeacherRole"
+                    v-if="isTeacherRole || (currentUser && currentUser.role === 'student' && tool.title === '三维投入')"
                     :key="tool.title" type="button" class="classroom-panel-trigger"
                     :data-classroom-hint-anchor="tool.title === '课堂提示' ? 'true' : null"
                     :class="{ 'is-active': classroomPlaceholderPanel === tool.title }"
@@ -2903,6 +2903,13 @@
                     @click="toggleClassroomPlaceholderPanel(tool.title)">
                 <i :class="tool.icon" aria-hidden="true"></i>
                 <span>{{ tool.title }}</span>
+            </button>
+            <button v-if="currentUser && currentUser.role === 'student'" type="button"
+                    class="classroom-panel-trigger" :class="{ 'is-active': aiDrawerOpen }"
+                    :aria-expanded="aiDrawerOpen" aria-controls="classroom-ai-drawer"
+                    @click="toggleClassroomAIAssistant">
+                <i class="fas fa-robot" aria-hidden="true"></i>
+                <span>AI 助手</span>
             </button>
             <button v-if="isTeacherRole" type="button" class="classroom-panel-trigger disabled:opacity-50"
                     @click="clusterViewpoints" :disabled="viewpointLoading">
@@ -2995,11 +3002,6 @@
                             :class="(classroomTab === 'chat' || (isTeacherRole && classroomTab === 'ai')) ? 'classroom-tab-active' : 'classroom-tab-inactive'">
                         <i class="fas fa-comment-dots mr-1"></i>对话
                     </button>
-                    <button v-if="!isTeacherRole" @click="openAgentTab"
-                            class="flex-1 py-2 px-2 rounded-lg text-xs font-bold transition-all"
-                            :class="classroomTab === 'ai' ? 'classroom-tab-active' : 'classroom-tab-inactive'">
-                        <i class="fas fa-robot mr-1"></i>AI
-                    </button>
                 </div>
                 <button type="button" class="classroom-panel-close" @click="classroomPanelCollapsed = true"
                         aria-label="关闭课堂面板" title="关闭课堂面板">
@@ -3009,10 +3011,6 @@
             
             <!-- 实时对话模块 -->
             <div v-if="!classroomGroupPanel && (classroomTab === 'chat' || (isTeacherRole && classroomTab === 'ai'))" class="flex-1 flex flex-col min-h-0" style="position: relative;">
-                <button v-if="currentUser && currentUser.role === 'student'" type="button" class="student-detail-entry" @click="openStudentGca">
-                    <span><i class="fas fa-user-graduate"></i> 查看完整课堂数据<small>我的表现、情绪记录与协作回顾</small></span>
-                    <i class="fas fa-arrow-right" aria-hidden="true"></i>
-                </button>
             <div class="overflow-y-auto p-5 space-y-4 bg-white insight-pane-fill" ref="chat">
                 <div v-for="(m, i) in displayMsgs" :key="messageRenderKey(m, i)" class="transition-all duration-500 chat-message">
                     <!-- 语音消息 -->
@@ -3259,485 +3257,6 @@
                     </form>
                 </section>
             </section>
-            <!-- AI对话模块 -->
-            <div v-else-if="!isTeacherRole && classroomTab === 'ai'" class="flex-1 flex flex-col bg-white min-h-0">
-
-<!-- Agent 全部能力：并入 AI 页签 -->
-            <div v-if="classroomGroupPanel || classroomTab === 'ai'" class="insight-panel p-4">
-                
-
-                <!-- Agent 分析：教师=群体洞察（简），学生=我的学习画像（详） -->
-                <div class="space-y-4">
-
-                    <!-- ================= 教师：群体洞察 ================= -->
-                    <template v-if="isTeacherRole">
-                        <div class="insight-hero">
-                            <div class="insight-hero-main">
-                                <p class="insight-hero-kicker"><i class="fas fa-users-viewfinder mr-1"></i>本课整体</p>
-                                <h3 class="insight-hero-title">群体协作洞察</h3>
-                                <p class="insight-hero-sub">一屏结论 · 只给可执行的干预动作</p>
-                                <button v-if="classroomGroupPanel" type="button" class="insight-secondary-btn mt-2"
-                                        @click="openGcaDashboard()">查看 GCA 整体面板</button>
-                                <div class="insight-kpi-row">
-                                    <div class="insight-kpi">
-                                        <span class="k">参与学生</span>
-                                        <span class="v"><span>{{ groupQuickStats.speakers }}</span><small>/{{ memberCount }}</small></span>
-                                    </div>
-                                    <div class="insight-kpi">
-                                        <span class="k">发言条数</span>
-                                        <span class="v"><span>{{ groupQuickStats.speeches }}</span></span>
-                                    </div>
-                                    <div class="insight-kpi">
-                                        <span class="k">平均质量</span>
-                                        <span class="v"><span>{{ groupQuickStats.avgQuality }}</span></span>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="insight-ring" :style="{ '--pct': participationRate + '%' }">
-                                <div class="insight-ring-inner">
-                                    <span class="num">{{ participationRate }}%</span>
-                                    <span class="lab">参与率</span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="insight-card p-4">
-                            <div class="flex items-center justify-between mb-2">
-                                <h4 class="insight-card-title">
-                                    <i class="fas fa-bolt" style="color: var(--primary);"></i>问一句，拿结论
-                                </h4>
-                                <span class="text-[9px] text-gray-400">{{ agentLastRunAt || '尚未运行' }}</span>
-                            </div>
-                            <div class="flex flex-wrap gap-1 mb-2">
-                                <button v-for="preset in presetQuestions" :key="'preset-' + preset"
-                                        type="button" class="insight-preset-chip"
-                                        :disabled="agentLoading" @click="runPresetQuestion(preset)">
-                                    <i class="fas fa-angle-right mr-1"></i>{{ preset }}
-                                </button>
-                            </div>
-                            <textarea v-model="agentQuestion" class="insight-agent-textarea"
-                                      :disabled="agentLoading" placeholder="也可以自己描述要看的群体问题"></textarea>
-                            <button type="button" class="insight-primary-btn w-full mt-2" :disabled="agentLoading" @click="runClassroomAgent()">
-                                <i class="fas" :class="agentLoading ? 'fa-spinner fa-spin' : 'fa-play'"></i>
-                                {{ agentLoading ? '分析中' : '分析群体' }}
-                            </button>
-                        </div>
-
-                        <div v-if="agentLoading" class="insight-loading">
-                            <i class="fas fa-spinner fa-spin"></i><span>正在汇总群体证据</span>
-                        </div>
-                        <div v-else-if="agentError" class="insight-alert error">
-                            <i class="fas fa-circle-exclamation mr-1"></i>{{ agentError }}
-                        </div>
-                        <template v-else-if="agentAnalysis">
-                            <div class="insight-card p-4">
-                                <div class="flex items-center justify-between mb-2">
-                                    <h4 class="insight-card-title">
-                                        <i class="fas fa-quote-left" style="color: var(--primary);"></i>群体结论
-                                        <span v-if="isDemoAnalysis" class="insight-tag-soft ml-1">未分析</span>
-                                    </h4>
-                                    <div class="flex gap-1">
-                                        <button type="button" class="insight-icon-btn" :class="{ 'is-on': isStarred('group-summary') }"
-                                                :title="isStarred('group-summary') ? '取消收藏' : '收藏这条结论'"
-                                                @click="toggleStar('group-summary')">
-                                            <i :class="isStarred('group-summary') ? 'fas fa-star' : 'far fa-star'"></i>
-                                        </button>
-                                        <button type="button" class="insight-icon-btn" :class="{ 'is-on': speaking }"
-                                                :title="speaking ? '停止朗读' : '朗读结论'" @click="speakSummary(agentAnalysis.summary)">
-                                            <i :class="speaking ? 'fas fa-stop' : 'fas fa-volume-high'"></i>
-                                        </button>
-                                        <button type="button" class="insight-icon-btn" title="复制结论"
-                                                @click="copyText(agentAnalysis.summary, '群体结论')">
-                                            <i class="far fa-copy"></i>
-                                        </button>
-                                        <button type="button" class="insight-icon-btn" title="查看证据"
-                                                @click="switchInsightSection('evidence')">
-                                            <i class="fas fa-link"></i>
-                                        </button>
-                                    </div>
-                                </div>
-                                <p class="insight-quote">{{ agentAnalysis.summary }}</p>
-                                <div v-if="followUpHistory.length" class="insight-thread mt-2">
-                                    <div v-for="(turn, i) in followUpHistory" :key="'turn-' + i" class="thread-turn">
-                                        <p class="q"><i class="fas fa-user mr-1"></i>{{ turn.question }}</p>
-                                        <p class="a"><i class="fas fa-robot mr-1"></i>{{ turn.answer }}</p>
-                                    </div>
-                                </div>
-                                <div class="insight-followup">
-                                    <input v-model="followUpText" class="insight-followup-input"
-                                           placeholder="继续追问，例如：具体点名下一个人该说什么"
-                                           :disabled="agentLoading" @keyup.enter="askFollowUp">
-                                    <button type="button" class="insight-primary-btn" :disabled="agentLoading || !followUpText.trim()"
-                                            @click="askFollowUp">
-                                        <i class="fas" :class="agentLoading ? 'fa-spinner fa-spin' : 'fa-paper-plane'"></i>
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div v-if="groupFindings.length" class="insight-card p-4">
-                                <h4 class="insight-card-title mb-2">
-                                    <i class="fas fa-wave-square" style="color: var(--primary);"></i>关键信号
-                                </h4>
-                                <ul class="insight-timeline">
-                                    <li v-for="(finding, index) in groupFindings" :key="'gfind-' + index">
-                                        <span class="dot"></span>
-                                        <div class="body">
-                                            <p class="text-[11px] text-gray-700 leading-relaxed">{{ finding.finding }}</p>
-                                            <div class="flex flex-wrap gap-1 mt-1">
-                                                <button v-for="ref in (finding.evidence || [])" :key="'gref-' + index + ref"
-                                                        type="button" class="insight-evidence-chip insight-chip-click"
-                                                        :title="'跳到 ' + ref + ' 原文'"
-                                                        @click="openEvidenceAt(ref)">{{ refLabel(ref) }}</button>
-                                            </div>
-                                        </div>
-                                    </li>
-                                </ul>
-                                <div v-if="silentMembers.length" class="insight-callout">
-                                    <span><i class="fas fa-user-clock mr-1"></i>未发言：{{ silentMembers.join('、') }}</span>
-                                    <button type="button" class="insight-secondary-btn" @click="makeSilentScript">
-                                        生成点名话术
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div v-if="agentInterventions.length" class="insight-card p-4 space-y-2">
-                                <div class="flex items-center justify-between">
-                                    <h4 class="insight-card-title">
-                                        <i class="fas fa-hand-holding-hand" style="color: var(--primary);"></i>干预动作
-                                    </h4>
-                                    <span class="text-[9px] text-gray-400">{{ agentInterventions.length }} 条</span>
-                                </div>
-                                <div v-for="(action, index) in agentInterventions" :key="'gact-' + index"
-                                     class="insight-action-card" :class="{ confirmed: action.confirmed }">
-                                    <div class="flex items-start gap-2">
-                                        <span class="insight-avatar">{{ shortName(action.target) }}</span>
-                                        <div class="min-w-0 flex-1">
-                                            <p class="insight-action-title text-[11px] font-bold" style="color: var(--primary-dark);"
-                                               :title="action.action">{{ action.action }}</p>
-                                            <p class="text-[9px] text-gray-400 mt-0.5 truncate" :title="action.target || '小组'">
-                                                <i class="fas fa-user mr-1"></i>{{ action.target || '小组' }}
-                                            </p>
-                                        </div>
-                                        <span class="insight-status-chip" :style="action.confirmed ? 'background:#e4f5ea;color:#26734d;' : action.ignored ? 'background:#f3f4f6;color:#6b7280;' : ''">
-                                            {{ action.confirmed ? '已确认' : action.ignored ? '已忽略' : '待确认' }}
-                                        </span>
-                                    </div>
-                                    <div v-if="!editingScript[index]" class="insight-code mt-2 insight-code-editable"
-                                         title="点一下可以改话术" @click="startEditScript(index, action)">
-                                        {{ action.script }}
-                                    </div>
-                                    <textarea v-else v-model="action.script" class="insight-agent-textarea mt-2"
-                                              style="min-height: 56px;" @blur="stopEditScript(index)"></textarea>
-                                    <div class="flex gap-1 mt-2">
-                                        <button v-if="!editingScript[index]" type="button" class="insight-icon-btn"
-                                                title="编辑话术" @click="startEditScript(index, action)">
-                                            <i class="fas fa-pen"></i>
-                                        </button>
-                                        <button type="button" class="insight-secondary-btn flex-1"
-                                                @click="copyText(action.script, '话术')">
-                                            <i class="far fa-copy"></i>复制话术
-                                        </button>
-                                        <button v-if="!action.confirmed && !action.ignored" type="button"
-                                                class="insight-secondary-btn flex-1"
-                                                :disabled="agentIgnoring[index]"
-                                                @click="ignoreAgentAction(action, index)">
-                                            <i class="fas fa-xmark"></i>{{ agentIgnoring[index] ? '忽略中' : '忽略' }}
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div v-if="agentAnalysis.data_gaps && agentAnalysis.data_gaps.length" class="insight-card p-4">
-                                <h4 class="insight-card-title mb-2">
-                                    <i class="fas fa-circle-info" style="color: #94a3b8;"></i>数据说明
-                                </h4>
-                                <ul class="insight-data-gaps">
-                                    <li v-for="(gap, i) in agentAnalysis.data_gaps" :key="'gap-' + i">{{ gap }}</li>
-                                </ul>
-                            </div>
-
-                            <div v-if="isTeacherRole && agentActionHistory.length" class="insight-card p-4 space-y-2">
-                                <div class="flex items-center justify-between">
-                                    <h4 class="insight-card-title">
-                                        <i class="fas fa-clock-rotate-left" style="color: var(--primary);"></i>已记录动作
-                                    </h4>
-                                    <span class="text-[9px] text-gray-400">{{ agentActionHistory.length }} 条</span>
-                                </div>
-                                <div v-for="item in agentActionHistory" :key="'ah-' + item.audit_id" class="insight-action-card">
-                                    <div class="flex items-start justify-between gap-2">
-                                        <div class="min-w-0">
-                                            <p class="text-[11px] font-bold" style="color: var(--primary-dark);">{{ item.action }}</p>
-                                            <p class="text-[9px] text-gray-400 mt-0.5">
-                                                {{ item.target || '小组' }} · {{ formatAuditTime(item.created_at) }}
-                                            </p>
-                                        </div>
-                                        <span class="insight-status-chip"
-                                              :style="item.status === 'ignored' ? 'background:#f3f4f6;color:#6b7280;' : 'background:#e4f5ea;color:#26734d;'">
-                                            {{ item.status === 'ignored' ? '已忽略' : '已确认' }}
-                                        </span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <button type="button" class="insight-ghost-btn w-full" @click="downloadAgentMarkdown">
-                                <i class="fas fa-file-arrow-down mr-1"></i>导出本次分析（.md）
-                            </button>
-                        </template>
-                    </template>
-
-                    <!-- ================= 学生：我的学习画像 ================= -->
-                    <template v-else>
-                        <div class="insight-card p-4">
-                            <div class="flex items-center justify-between mb-2">
-                                <h4 class="insight-card-title">
-                                    <i class="fas fa-wand-magic-sparkles" style="color: var(--primary);"></i>问问关于我的表现
-                                </h4>
-                                <span class="text-[9px] text-gray-400">{{ agentLastRunAt || '尚未运行' }}</span>
-                            </div>
-                            <div class="flex flex-wrap gap-1 mb-2">
-                                <button v-for="preset in presetQuestions" :key="'spreset-' + preset"
-                                        type="button" class="insight-preset-chip"
-                                        :disabled="agentLoading" @click="runPresetQuestion(preset)">
-                                    <i class="fas fa-angle-right mr-1"></i>{{ preset }}
-                                </button>
-                            </div>
-                            <textarea v-model="agentQuestion" class="insight-agent-textarea"
-                                      :disabled="agentLoading" placeholder="也可以自己描述想看的角度"></textarea>
-                            <button type="button" class="insight-primary-btn w-full mt-2" :disabled="agentLoading" @click="runClassroomAgent()">
-                                <i class="fas" :class="agentLoading ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'"></i>
-                                {{ agentLoading ? '分析中' : '分析我的表现' }}
-                            </button>
-                        </div>
-
-
-                        <div v-if="agentLoading" class="insight-loading">
-                            <i class="fas fa-spinner fa-spin"></i><span>正在读取我的发言证据</span>
-                        </div>
-                        <div v-else-if="agentError" class="insight-alert error">
-                            <i class="fas fa-circle-exclamation mr-1"></i>{{ agentError }}
-                        </div>
-                        <template v-else-if="agentAnalysis">
-                            <div v-if="isTeacherRole" class="insight-card p-4">
-                                <div class="flex items-center justify-between mb-2">
-                                    <h4 class="insight-card-title">
-                                        <i class="fas fa-quote-left" style="color: var(--primary);"></i>给我的反馈
-                                        <span v-if="isDemoAnalysis" class="insight-tag-soft ml-1">未分析</span>
-                                    </h4>
-                                    <div class="flex gap-1">
-                                        <button type="button" class="insight-icon-btn" :class="{ 'is-on': isStarred('my-summary') }"
-                                                :title="isStarred('my-summary') ? '取消收藏' : '收藏这条反馈'"
-                                                @click="toggleStar('my-summary')">
-                                            <i :class="isStarred('my-summary') ? 'fas fa-star' : 'far fa-star'"></i>
-                                        </button>
-                                        <button type="button" class="insight-icon-btn" :class="{ 'is-on': speaking }"
-                                                :title="speaking ? '停止朗读' : '朗读反馈'" @click="speakSummary(agentAnalysis.summary)">
-                                            <i :class="speaking ? 'fas fa-stop' : 'fas fa-volume-high'"></i>
-                                        </button>
-                                        <button type="button" class="insight-icon-btn" title="复制反馈"
-                                                @click="copyText(agentAnalysis.summary, '反馈')">
-                                            <i class="far fa-copy"></i>
-                                        </button>
-                                    </div>
-                                </div>
-                                <p class="insight-quote">{{ agentAnalysis.summary }}</p>
-                                <div v-if="followUpHistory.length" class="insight-thread mt-2">
-                                    <div v-for="(turn, i) in followUpHistory" :key="'sturn-' + i" class="thread-turn">
-                                        <p class="q"><i class="fas fa-user mr-1"></i>{{ turn.question }}</p>
-                                        <p class="a"><i class="fas fa-robot mr-1"></i>{{ turn.answer }}</p>
-                                    </div>
-                                </div>
-                                <div class="insight-followup">
-                                    <input v-model="followUpText" class="insight-followup-input"
-                                           placeholder="继续问，例如：我下一句话可以怎么说"
-                                           :disabled="agentLoading" @keyup.enter="askFollowUp">
-                                    <button type="button" class="insight-primary-btn" :disabled="agentLoading || !followUpText.trim()"
-                                            @click="askFollowUp">
-                                        <i class="fas" :class="agentLoading ? 'fa-spinner fa-spin' : 'fa-paper-plane'"></i>
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div v-if="personalFindings.length" class="insight-card p-4">
-                                <h4 class="insight-card-title mb-2">
-                                    <i class="fas fa-crosshairs" style="color: var(--primary);"></i>与我相关
-                                </h4>
-                                <ul class="insight-timeline">
-                                    <li v-for="(finding, index) in personalFindings" :key="'pfind-' + index">
-                                        <span class="dot"></span>
-                                        <div class="body">
-                                            <p class="text-[11px] text-gray-700 leading-relaxed">{{ finding.finding }}</p>
-                                            <div class="flex flex-wrap gap-1 mt-1">
-                                                <span v-for="ref in (finding.evidence || [])" :key="'pref-' + index + ref"
-                                                      class="insight-evidence-chip">{{ refLabel(ref) }}</span>
-                                            </div>
-                                        </div>
-                                    </li>
-                                </ul>
-                            </div>
-
-                            <div v-if="isTeacherRole && myTodos.length" class="insight-card p-4">
-                                <div class="flex items-center justify-between mb-2">
-                                    <h4 class="insight-card-title">
-                                        <i class="fas fa-list-check" style="color: var(--primary);"></i>我可以做的
-                                    </h4>
-                                    <span class="text-[9px] text-gray-400"><span>{{ todoDoneCount }}</span>/{{ myTodos.length }} 已完成</span>
-                                </div>
-                                <div class="insight-progress"><span :style="{ width: todoPercent + '%' }"></span></div>
-                                <label v-for="todo in myTodos" :key="'todo-' + todo.key"
-                                       class="insight-todo" :class="{ done: todo.done }">
-                                    <input type="checkbox" :checked="todo.done" @change="toggleMyTodo(todo.key)">
-                                    <span class="min-w-0">
-                                        <span class="block text-[10px] font-bold" style="color: var(--primary-dark);">{{ todo.action }}</span>
-                                        <span class="block text-[9px] text-gray-500 mt-0.5 leading-relaxed">{{ todo.script }}</span>
-                                    </span>
-                                </label>
-                            </div>
-
-                            <div class="insight-card p-4">
-                                <div class="flex items-center justify-between mb-2">
-                                    <h4 class="insight-card-title">
-                                        <i class="fas fa-pen-to-square" style="color: var(--primary);"></i>我的笔记
-                                    </h4>
-                                    <button type="button" class="insight-icon-btn" title="复制笔记" @click="copyText(myNotes, '笔记')">
-                                        <i class="far fa-copy"></i>
-                                    </button>
-                                </div>
-                                <textarea v-model="myNotes" class="insight-agent-textarea" style="min-height: 66px;"
-                                          placeholder="记下下一步想说的话，自动存在本机" @input="saveMyNotes"></textarea>
-                                <p class="text-[9px] text-gray-400 mt-1">
-                                    <i class="fas fa-circle-check mr-1" style="color:#4b9e78;"></i>已自动保存到本机浏览器
-                                </p>
-                            </div>
-                        </template>
-                        <div v-else class="insight-empty">
-                            <i class="fas fa-user-astronaut"></i>
-                            <p>运行一次，得到只针对我自己的反馈</p>
-                        </div>
-                    </template>
-                </div>
-
-                <!-- 证据与动作确认 -->
-                <div class="space-y-4">
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <h3 class="insight-card-title">
-                                <i class="fas fa-link" style="color: var(--primary);"></i>
-                                {{ isTeacherRole ? '证据与动作' : '证据' }}
-                            </h3>
-                            <p class="text-[10px] text-gray-400 mt-1">{{ isTeacherRole ? '引用原文 · 教师确认后记录' : '引用原文 · 用于核对这份反馈的依据' }}</p>
-                        </div>
-                        <button type="button" class="insight-secondary-btn" @click="loadAgentTranscriptEvidence(true)" :disabled="agentEvidenceLoading">
-                            <i class="fas" :class="agentEvidenceLoading ? 'fa-spinner fa-spin' : 'fa-sync-alt'"></i>
-                            刷新证据
-                        </button>
-                    </div>
-
-                    <div v-if="!agentAnalysis" class="insight-empty">
-                        <i class="fas fa-link-slash"></i>
-                        <p>运行 Agent 后显示证据链</p>
-                    </div>
-                    <template v-else>
-                        <div class="insight-card p-4">
-                            <div class="flex items-center justify-between mb-3">
-                                <h4 class="insight-card-title">
-                                    <i class="fas fa-fingerprint" style="color: var(--primary);"></i>
-                                    证据索引
-                                    <span class="text-[9px] font-normal text-gray-400 ml-1">原句见对话页</span>
-                                </h4>
-                                <div class="flex items-center gap-2">
-                                    <span v-if="isTeacherRole" class="insight-status-chip">已确认 {{ agentConfirmedCount }}</span>
-                                    <span v-if="isTeacherRole" class="insight-status-chip">待确认 {{ agentPendingCount }}</span>
-                                    <span class="insight-status-chip">{{ agentEvidenceRefs.length }} 条证据</span>
-                                </div>
-                            </div>
-                            <div v-if="agentEvidenceRefs.length" class="space-y-2">
-                                <div v-for="item in agentEvidenceRefs" :key="item.ref"
-                                     :data-ev="item.ref"
-                                     class="p-3 rounded-lg border border-gray-100 bg-gray-50"
-                                     :class="{ 'insight-evidence-hit': evidenceHit === item.ref }">
-                                    <div class="flex items-center gap-2 mb-1">
-                                        <span class="insight-evidence-chip">{{ item.label || item.ref }}</span>
-                                        <span class="text-[9px] text-gray-400">{{ item.kind }}</span>
-                                    </div>
-                                    <p class="text-[10px] text-gray-700 leading-relaxed">{{ item.title }}</p>
-                                    <p v-if="item.meta" class="text-[9px] text-gray-400 mt-1">{{ item.meta }}</p>
-                                </div>
-                            </div>
-                            <div v-else class="insight-empty">
-                                <i class="fas fa-inbox"></i>
-                                <p>本次结论没有返回证据编号</p>
-                            </div>
-                        </div>
-
-                        <div v-if="isTeacherRole" class="space-y-3">
-                            <div v-for="(action, index) in agentInterventions" :key="'action-' + index"
-                                 class="insight-action-card" :class="{ confirmed: action.confirmed }">
-                                <div class="flex items-start justify-between gap-2">
-                                    <div>
-                                        <p class="text-[11px] font-bold" style="color: var(--primary-dark);">{{ action.action }}</p>
-                                        <p class="text-[9px] text-gray-400 mt-0.5">
-                                            <i class="fas fa-user mr-1"></i>{{ action.target || '小组' }}
-                                        </p>
-                                    </div>
-                                    <span class="insight-status-chip" :style="action.confirmed ? 'background:#e4f5ea;color:#26734d;' : action.ignored ? 'background:#f3f4f6;color:#6b7280;' : ''">
-                                        {{ action.confirmed ? '已确认' : action.ignored ? '已忽略' : '待确认' }}
-                                    </span>
-                                </div>
-                                <div class="insight-code mt-3">{{ action.script }}</div>
-                                <div class="grid grid-cols-1 gap-2 mt-3 text-[9px] leading-relaxed">
-                                    <p><span class="font-bold text-gray-500">预期：</span><span class="text-gray-600">{{ action.expected }}</span></p>
-                                    <p><span class="font-bold text-gray-500">风险：</span><span style="color:#9b5a3d;">{{ action.risk }}</span></p>
-                                </div>
-                                <div v-if="action.evidence && action.evidence.length" class="flex flex-wrap gap-1 mt-2">
-                                    <span v-for="ref in action.evidence" :key="ref" class="insight-evidence-chip">{{ refLabel(ref) }}</span>
-                                </div>
-                                <div v-if="isTeacherRole" class="flex gap-1 mt-3">
-                                    <button v-if="!action.confirmed && !action.ignored" type="button"
-                                            class="insight-secondary-btn flex-1"
-                                            :disabled="agentIgnoring[index]"
-                                            @click="ignoreAgentAction(action, index)">
-                                        <i class="fas fa-xmark"></i>{{ agentIgnoring[index] ? '忽略中' : '忽略' }}
-                                    </button>
-                                </div>
-                            </div>
-                            <div v-if="isTeacherRole && agentActionHistory.length" class="insight-card p-4 space-y-2">
-                                <div class="flex items-center justify-between">
-                                    <h4 class="insight-card-title">
-                                        <i class="fas fa-clock-rotate-left" style="color: var(--primary);"></i>已记录动作
-                                    </h4>
-                                    <span class="text-[9px] text-gray-400">{{ agentActionHistory.length }} 条</span>
-                                </div>
-                                <div v-for="item in agentActionHistory" :key="'mah-' + item.audit_id" class="insight-action-card">
-                                    <div class="flex items-start justify-between gap-2">
-                                        <div class="min-w-0">
-                                            <p class="text-[11px] font-bold" style="color: var(--primary-dark);">{{ item.action }}</p>
-                                            <p class="text-[9px] text-gray-400 mt-0.5">
-                                                {{ item.target || '小组' }} · {{ formatAuditTime(item.created_at) }}
-                                            </p>
-                                        </div>
-                                        <span class="insight-status-chip"
-                                              :style="item.status === 'ignored' ? 'background:#f3f4f6;color:#6b7280;' : 'background:#e4f5ea;color:#26734d;'">
-                                            {{ item.status === 'ignored' ? '已忽略' : '已确认' }}
-                                        </span>
-                                    </div>
-                                </div>
-                            </div>
-                            <div v-if="isTeacherRole && !agentInterventions.length" class="insight-empty insight-card">
-                                <i class="fas fa-clipboard-check"></i>
-                                <p>本次分析没有生成干预动作</p>
-                            </div>
-                        </div>
-
-                        <div v-if="agentAnalysis.unsupported_claims && agentAnalysis.unsupported_claims.length" class="insight-alert">
-                            <i class="fas fa-circle-question mr-1"></i>
-                            无证据表述：{{ agentAnalysis.unsupported_claims.join('；') }}
-                        </div>
-                    </template>
-                </div>
-            </div>
-
-
-            </div>
         </div>
     </div>
 
@@ -3748,14 +3267,9 @@
            @resolve → 用户在弹窗里做的选择（true = 确定/遮罩关闭，false = 取消）
          之所以能把 v-if 收进组件里，是因为 resolveModal 本来就会把
          globalModal 复位成 { show: false, ... }，隐藏方式没有变。 -->
-            <!-- AI 助手悬浮入口（所有页签可见） -->
-            <button v-if="currentUser && currentUser.role === 'student' && pageState === 'classroom' && !classroomPanelCollapsed && !classroomGroupPanel && classroomTab === 'ai'" type="button" class="ai-fab" :class="{ 'is-open': aiDrawerOpen }" @click="aiDrawerOpen = !aiDrawerOpen">
-                <i class="fas" :class="aiDrawerOpen ? 'fa-xmark' : 'fa-wand-magic-sparkles'"></i>
-                <span>{{ aiDrawerOpen ? '收起助手' : 'AI 助手' }}</span>
-            </button>
             <!-- AI 助手：右侧浮出窗口 -->
             <transition name="ai-drawer-fade">
-            <div v-if="aiDrawerOpen && currentUser && currentUser.role === 'student' && pageState === 'classroom' && !classroomPanelCollapsed && !classroomGroupPanel && classroomTab === 'ai'" class="ai-drawer" :style="aiDrawerStyle">
+            <div v-if="aiDrawerOpen && currentUser && currentUser.role === 'student' && pageState === 'classroom'" id="classroom-ai-drawer" class="ai-drawer" :style="aiDrawerStyle">
                 <div class="ai-drawer-head" title="按住可拖动窗口" @mousedown="startAiDrawerDrag($event)">
                     <span class="flex items-center gap-2">
                         <i class="fas fa-robot" style="color:#2F6670;"></i>
@@ -3998,7 +3512,7 @@
     </transition>
 </script>
 
-<script src="/static/js/classroom-insights.js?v=hint-overlay-2"></script>
-<script src="/static/js/app.js?v=classroom-dialogue-tabs-20261212"></script>
+<script src="/static/js/classroom-insights.js?v=student-rail-1"></script>
+<script src="/static/js/app.js?v=student-rail-1"></script>
 </body>
 </html>

@@ -707,10 +707,10 @@
 .ai-drawer {
     position: fixed;
     top: 72px;
-    right: 18px;
+    right: 6rem;
     bottom: 18px;
     width: 380px;
-    max-width: calc(100vw - 36px);
+    max-width: calc(100vw - 6.5rem);
     display: flex;
     flex-direction: column;
     background: #ffffff;

@@ -725,6 +725,7 @@ new Vue({
     methods: {
         // === 课堂统计标签页切换 ===
         toggleClassroomPanel() {
+            this.aiDrawerOpen = false;
             this.classroomPlaceholderPanel = null;
             this.classroomPanelCollapsed = !this.classroomGroupPanel && !this.classroomPanelCollapsed;
             this.classroomGroupPanel = false;
@@ -745,8 +746,14 @@ new Vue({
             }
         },
         toggleClassroomPlaceholderPanel(title) {
+            this.aiDrawerOpen = false;
             this.classroomPanelCollapsed = true;
             this.classroomPlaceholderPanel = this.classroomPlaceholderPanel === title ? null : title;
+        },
+        toggleClassroomAIAssistant() {
+            this.classroomPanelCollapsed = true;
+            this.classroomPlaceholderPanel = null;
+            this.aiDrawerOpen = !this.aiDrawerOpen;
         },
         // === 教师端 GCA 协作分析看板 ===
         async openGcaDashboard(meetingId = null) {
