@@ -86,7 +86,7 @@ def test_emotional_neutral_round_trip_without_evidence():
 
 
 def test_emotional_no_input_envelope():
-    # 仅检查情感模块当前样例的外层，内部空值形式待三维负责人确认。
+    # 仅检查情感模块当前样例的外层，模块私有空值须由统一入口转换。
     payload = _result("emotional")
     payload["status"] = "no_input"
     payload["analysis"] = {"emotion_label": None, "description": "没有可用画面帧"}
@@ -161,6 +161,7 @@ def test_all_documented_statuses_are_recognized_in_envelope(status):
         ("behavioral", "evidence[0]", "frame_index", True),
         ("behavioral", "evidence[0]", "frame_index", 1.5),
         ("behavioral", "evidence[0]", "frame_index", -1),
+        ("behavioral", "evidence[0]", "frame_index", 0),
         ("behavioral", "evidence[0]", "timestamp", 3),
         ("behavioral", "evidence[0]", "timestamp", ""),
         ("behavioral", "evidence[0]", "behavior_type", "behavior_changes"),

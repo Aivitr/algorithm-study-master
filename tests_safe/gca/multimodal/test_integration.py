@@ -10,13 +10,14 @@ NOW = datetime(2026, 12, 10, tzinfo=timezone.utc)
 
 
 def dimension(name, student="52"):
+    from .test_protocols import _result
+
     return {
+        **_result(name),
         "dimension": name,
         "student_id": student,
         "timestamp": NOW.isoformat(),
         "status": "success",
-        "analysis": {},
-        "evidence": [{"description": "证据"}],
     }
 
 
@@ -101,14 +102,17 @@ def test_dataclass_dimension_result_is_converted():
         student_id="52",
         timestamp=NOW.isoformat(),
         status="success",
-        analysis={"cognitive_types": []},
+        analysis={"cognitive_types": [], "description": "无充分认知证据"},
         evidence=[],
     )
     results = analyze(cognitive=lambda: dataclass_result)["dimensions"]
     assert isinstance(results["cognitive"], dict)
     assert results["cognitive"]["dimension"] == "cognitive"
     assert results["cognitive"]["status"] == "success"
-    assert results["cognitive"]["analysis"] == {"cognitive_types": []}
+    assert results["cognitive"]["analysis"] == {
+        "cognitive_types": [],
+        "description": "无充分认知证据",
+    }
 
 
 def test_no_input_exception_becomes_no_input_envelope():
@@ -196,3 +200,45 @@ def test_real_cognitive_no_input_maps_to_no_input():
 
     results = analyze(cognitive=cognitive)["dimensions"]
     assert results["cognitive"]["status"] == "no_input"
+
+
+def test_no_evidence_is_success_without_hint():
+    from gca_engine.engagement.multimodal.cognitive import CognitiveNoEvidence
+
+    result = analyze(cognitive=Mock(side_effect=CognitiveNoEvidence()))
+    item = result["dimensions"]["cognitive"]
+    assert (
+        item["status"] == "success"
+        and item["analysis"]["cognitive_types"] == []
+        and item["evidence"] == []
+    )
+    candidate = {"trigger_reason": "讨论停滞", "target_type": "group"}
+    assert (
+        with_multimodal_evidence(candidate, [result], meeting_id="117", dimensions=("cognitive",))
+        == candidate
+    )
+
+
+def test_failure_envelopes_roundtrip():
+    import json
+
+    from gca_engine.engagement.multimodal.protocols import MultimodalResult
+
+    failed = {**dimension("emotional"), "status": "error", "error": {"message": "private"}}
+    results = analyze(emotional=lambda: failed)["dimensions"]
+    for name, status in (("emotional", "error"), ("cognitive", "no_input")):
+        item = results[name]
+        assert item["status"] == status and item["analysis"] == {} and item["evidence"] == []
+        assert "error" not in item
+        assert MultimodalResult.from_json(json.dumps(item)).to_dict() == item
+
+
+def test_malformed_success_is_isolated():
+    results = analyze(emotional=lambda: {**dimension("emotional"), "analysis": {}})["dimensions"]
+    assert results["emotional"]["status"] == "error"
+    assert results["behavioral"]["status"] == "success"
+
+
+def test_all_missing():
+    result = analyze_multimodal(meeting_id="117", student_id="52", timestamp=NOW, behavioral=None)
+    assert all(d["status"] == "no_input" for d in result["dimensions"].values())

@@ -157,6 +157,8 @@ def analyze_cognitive(
         timestamp,
     ):
         raise CognitiveModelError("认知模型返回的维度、学生或分析时间与输入不符")
+    if result.status != "success":
+        raise CognitiveModelError("模型不能自行返回输入缺失或调用错误")
     if not result.evidence:
         raise CognitiveNoEvidence("模型未提供足以支持认知分类的证据")
     if any(item["original_text"] not in eligible_texts for item in result.evidence):

@@ -11,8 +11,8 @@
 --------
 脚本假定素材按 ``<root>/<meeting>/<user>/*.jpg`` 组织，文件名是时间戳：
 
-    C:\\Users\\admin\\Desktop\\algo\\meeting\\
-        meeting_117\\user_52\\20261115_192050_510101.jpg
+    <approved-root>/
+        meeting_demo/user_demo/YYYYMMDD_HHMMSS_ffffff.jpg
         ...
 
 每个 (meeting, user) 视为一名学生的一段视频切片，按文件名顺序等间隔抽

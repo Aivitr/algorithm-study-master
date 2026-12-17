@@ -29,6 +29,8 @@ def _image_url(frame: Frame) -> str:
         raise ModelError("invalid_image")
     try:
         with Image.open(BytesIO(frame.content), formats=("JPEG", "PNG")) as image:
+            if image.format not in ("JPEG", "PNG"):
+                raise ModelError("invalid_image")
             mime_type = Image.MIME[image.format]
             image.load()
     except (OSError, ValueError, Image.DecompressionBombError):
