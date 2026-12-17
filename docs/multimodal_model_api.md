@@ -66,14 +66,23 @@ python -m ruff check gca_engine/engagement/multimodal tests_safe/gca/multimodal
 from base64 import b64encode
 from pathlib import Path
 
-vision = ModelClient(ModelConfig(
-    model=os.environ["GCA_BEHAVIORAL_MODEL"],
-    base_url=os.environ["GCA_MODEL_BASE_URL"],
-    api_key_env="GCA_MODEL_API_KEY", max_images=5, timeout=60, max_retries=0,
-))
+vision = ModelClient(
+    ModelConfig(
+        model=os.environ["GCA_BEHAVIORAL_MODEL"],
+        base_url=os.environ["GCA_MODEL_BASE_URL"],
+        api_key_env="GCA_MODEL_API_KEY",
+        max_images=5,
+        timeout=60,
+        max_retries=0,
+    )
+)
 image = "data:image/jpeg;base64," + b64encode(Path("approved.jpg").read_bytes()).decode("ascii")
-result = vision.complete_json("仅返回包含 actions 数组的 JSON 对象。", "描述可见动作。",
-                              images=[image], required_fields=("actions",))
+result = vision.complete_json(
+    "仅返回包含 actions 数组的 JSON 对象。",
+    "描述可见动作。",
+    images=[image],
+    required_fields=("actions",),
+)
 ```
 
 ### 显式运行真实验证
