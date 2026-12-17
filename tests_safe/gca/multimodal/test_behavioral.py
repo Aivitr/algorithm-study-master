@@ -76,6 +76,7 @@ def test_model_errors(client, png, code):
         "missing_field",
         "single_frame_change",
         "wrong_index",
+        "zero_index",
         "no_evidence",
         "wrong_type",
     ],
@@ -90,6 +91,8 @@ def test_model_output_validation(client, png, scenario):
         analysis.pop("participation_behavior")
     if scenario == "single_frame_change":
         analysis["behavior_changes"] = "持续书写"
+    if scenario == "zero_index":
+        evidence[0]["frame_index"] = 0
     if scenario == "wrong_index":
         evidence[0]["frame_index"] = 2
     if scenario == "no_evidence":

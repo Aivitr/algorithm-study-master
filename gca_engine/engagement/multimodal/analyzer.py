@@ -1,10 +1,12 @@
-"""Coordinate three dimension callables while the shared protocol is finalized."""
+"""Normalize dimension outcomes at the shared protocol boundary."""
 
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
 from .client import ModelError
+from .cognitive import CognitiveNoEvidence
+from .protocols import MultimodalResult
 
 DimensionCall = Callable[[], Any]
 
@@ -52,7 +54,7 @@ def analyze_multimodal(
     meeting_id: str,
     student_id: str,
     timestamp: datetime,
-    behavioral: DimensionCall,
+    behavioral: DimensionCall | None,
     emotional: DimensionCall | None = None,
     cognitive: DimensionCall | None = None,
 ) -> dict[str, Any]:
@@ -86,9 +88,21 @@ def analyze_multimodal(
                 or not isinstance(result.get("evidence"), list)
             ):
                 result = fallback
-        except ModelError:
+            elif result["status"] != "success":
+                result = {**fallback, "status": result["status"]}
+            else:
+                result = MultimodalResult.from_dict(result).to_dict()
+        except CognitiveNoEvidence:
             result = fallback
-        except ValueError as exc:
+            if name == "cognitive":
+                result = {
+                    **fallback,
+                    "status": "success",
+                    "analysis": {"cognitive_types": [], "description": "无充分认知证据"},
+                }
+        except (ModelError, TimeoutError, ConnectionError):
+            result = fallback
+        except (ValueError, TypeError) as exc:
             if _is_no_input_error(exc):
                 result = {**fallback, "status": "no_input"}
             else:
