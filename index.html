@@ -3176,20 +3176,6 @@
                         <p class="insight-hero-sub">一屏结论 · 只给可执行的干预动作</p>
                         <button type="button" class="insight-primary-btn mt-2"
                                 @click="openGcaDashboard()">查看 GCA 整体面板</button>
-                        <div class="insight-kpi-row">
-                            <div class="insight-kpi">
-                                <span class="k">参与学生</span>
-                                <span class="v"><span>{{ groupQuickStats.speakers }}</span><small>/{{ memberCount }}</small></span>
-                            </div>
-                            <div class="insight-kpi">
-                                <span class="k">发言条数</span>
-                                <span class="v"><span>{{ groupQuickStats.speeches }}</span></span>
-                            </div>
-                            <div class="insight-kpi">
-                                <span class="k">平均质量</span>
-                                <span class="v"><span>{{ groupQuickStats.avgQuality }}</span></span>
-                            </div>
-                        </div>
                     </div>
                     <div class="insight-ring" :style="{ '--pct': participationRate + '%' }">
                         <div class="insight-ring-inner">
