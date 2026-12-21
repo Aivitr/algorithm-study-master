@@ -26,7 +26,9 @@ _context     _candidates    _evidence         (HintOutput)    / expired
                                           evaluate_hint_effect（两轮评估）
 ```
 
-**谁管哪步**：岳柔 = ①② + 主流程；葛艾蓝 = ④ + 评估；陈虹宇 = ⑤ + 存储/接口/前端。
+**谁管哪步**：岳柔 = ①② + 主流程；葛艾蓝 = ④ + 评估；陈虹宇 = ⑤ + 存储/后端接口。
+
+**范围：只做后端**。前端页面（多条卡片、倒计时、编辑框、角标）由前端同学负责，不在本组范围。
 
 **上一阶段已交（本轮不改）**：`analyze_multimodal()`、`MultimodalResult`、`HintOutput`、
 `validate_hint_input_fields()`、`with_multimodal_evidence()`、`client.py`、三维三模块与 Prompt。
@@ -360,7 +362,7 @@ out = HintOutput.from_dict(raw)  # 严格校验；失败 → failed，不发送
 
 生成落库为 `candidate`，**不自动发送**；教师可**编辑后发送 / 直接发送 / 忽略**；超 **120 秒**未处理 → `expired`；多条可并存、各自处理；学生级 Hint **只发给目标学生**；学生用正常课堂发言回应，**不设回复输入框**。
 
-现状 `hints.py` 已有 `/send` `/ignore` `/response` `GET`；要补：编辑后发送、`expired`、倒计时、前端多条队列（现在一次只显示一条）。
+现状 `hints.py` 已有 `/send` `/ignore` `/response` `GET`；后端要补：编辑后发送、`expired` 过期清理、下发到全组/个人。**前端展示（多条卡片、倒计时、编辑框、角标）交前端同学，不在本组范围。**
 
 ---
 
@@ -395,7 +397,7 @@ out = HintOutput.from_dict(raw)  # 严格校验；失败 → failed，不发送
 | 触发编排/冷却、主流程 | `app/services/hint_candidate_service.py`、`hint_scheduler.py` | 岳柔 |
 | 修 `or 50` | `app/realtime/speech.py:376` | 岳柔 |
 | Prompt / 生成 / 评估 | 新增 `multimodal/prompts/hint.py`、`app/services/hint_generator.py`、`hint_evaluation.py` | 葛艾蓝 |
-| 表 + 迁移、接口、前端、存储发送 | `app/models/hint.py`、`transcript.py`、`app/routers/hints.py`、`static/js/*`、`app/services/hint_repository.py`、`hint_delivery.py` | 陈虹宇 |
+| 表 + 迁移、后端接口、存储发送 | `app/models/hint.py`、`transcript.py`、`app/routers/hints.py`、`app/services/hint_repository.py`、`hint_delivery.py` | 陈虹宇 |
 
 ---
 
@@ -405,7 +407,7 @@ out = HintOutput.from_dict(raw)  # 严格校验；失败 → failed，不发送
 |---|---|---|
 | P1-a | 契约 + 5 类规则 + 触发管理 + 接 `with_multimodal_evidence` | 五场景独立触发；数据不足不误触发；不调模型能单测 |
 | P1-b | Prompt + 生成（`HintOutput`）+ 评估（两轮） | 5 场景可生成；不虚构；30–80 字 |
-| P1-c | 数据库 + 接口 + 前端 | 多 Hint 并存；未确认不发送；120s 过期；个人提示只给本人 |
+| P1-c | 数据库 + 后端接口 | 多 Hint 并存；未确认不发送；120s 过期；个人提示只给本人 |
 | P2 | 轮次/暂停恢复、`no_synthesis`、进步鼓励 | — |
 
 **总验收**：五场景可独立触发、冷却去重；生成与真实讨论对应、不虚构；认知深化最多两轮；未确认不发送、120s 失效；个人提示不外泄；刷新重连历史可恢复。
@@ -414,7 +416,7 @@ out = HintOutput.from_dict(raw)  # 严格校验；失败 → failed，不发送
 
 ## 12. 与参考稿的主要差异
 
-① 五种场景保留 2 原名 + 加 3；② 不新增多模态调用，只引用已有三维结果；③ 参考稿的 `HintResult` 用现有 `HintOutput`，`trigger_metrics` 用现有 `evidence`；④ 不新建 `app/hints/*` 包，扩现有文件；⑤ 不建 `discussion_sessions`，用 `meeting_status`；⑥ `hint_logs` 只加 11 列（不是 13）；⑦ 前端是 120s 节流 + 单条显示，改多条队列；⑧ 认知分析已完成，不重复做。
+① 五种场景保留 2 原名 + 加 3；② 不新增多模态调用，只引用已有三维结果；③ 参考稿的 `HintResult` 用现有 `HintOutput`，`trigger_metrics` 用现有 `evidence`；④ 不新建 `app/hints/*` 包，扩现有文件；⑤ 不建 `discussion_sessions`，用 `meeting_status`；⑥ `hint_logs` 只加 11 列（不是 13）；⑦ 前端展示（多条卡片/倒计时）不在本组范围，交前端同学，我们只交后端接口；⑧ 认知分析已完成，不重复做。
 
 ---
 

@@ -3,6 +3,7 @@
 **日期**：2026-12-21　·　基线：`feat/gca` 快照（三维分析已完成）
 **依据**：`hint实现分工.pdf`（参考稿，初步）+ 已交付代码 + `docs/multimodal_hint_design_next.md`
 **读法**：人看 §0–§3 即可；**把 §5 里自己那一段整段粘给 AI，它就能直接开工**。
+**范围**：只做**后端**（数据、规则、Prompt、接口、存储）。**前端页面（卡片、倒计时、多条展示）由前端同学负责，不在本轮分工内。**
 
 ---
 
@@ -49,14 +50,14 @@
 |---|---|---|---|
 | **岳柔** | 成员一 | **发现问题**：攒数据、判规则、要不要提醒 | `HintContext` + 5 类规则 + 触发管理 + 主流程串联 |
 | **葛艾蓝** | 成员二 | **把问题说成人话**：写 Prompt、生成建议、评估有没有用 | 5 场景 Prompt + `hint_generator.py` + `hint_evaluation.py`（两轮） |
-| **陈虹宇** | 成员三 | **管住状态**：建表、存、接口、前端 | 表扩展 + 接口 + 前端多条 + 存储发送服务 |
+| **陈虹宇** | 成员三 | **管住数据与接口**：建表、存、后端接口 | 表扩展 + 后端接口 + 存储发送服务 |
 
 **流水线：**
 
 ```
 岳柔                     葛艾蓝                       陈虹宇
 build_hint_context → generate_hint() ──→ hint_repository / dispatch_hint
-compute_hint_candidates →            →  hint_logs / hints 接口 / 前端
+compute_hint_candidates →            →  hint_logs / hints 后端接口
 filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 ```
 
@@ -151,7 +152,7 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 
 ---
 
-### 2.3 陈虹宇（成员三）· 数据库、接口、前端交互
+### 2.3 陈虹宇（成员三）· 数据库、后端接口
 
 **任务**
 
@@ -159,7 +160,7 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 2. **状态**：补 `expired` / `failed`；发送状态与评估状态**分列存**
 3. **接口**：多条待审、编辑后发送、忽略、过期；保留现有四个接口
 4. **存储/发送服务**：`reserve_hint` / `complete_hint` / `dispatch_hint` / `expire_hints` / `save_evaluation`
-5. **前端**：多条提示同屏、类型与依据、过期倒计时、编辑/确认/忽略、待发数量角标、个人提示仅本人可见
+> **前端不在我们范围**：多条卡片、倒计时、编辑框、角标归前端同学；我们只交后端接口和数据结构。
 
 **📦 输出物**
 
@@ -168,7 +169,6 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 | 数据库 | `app/models/hint.py` 加 11 列（见设计文档 §9）；`app/models/transcript.py` 加 `relevance_status`；`db/migrations/` 新增迁移 |
 | 修改 | `app/routers/hints.py`：编辑后发送、`expired` 过滤 |
 | 新增 | `app/services/hint_repository.py`、`app/services/hint_delivery.py` |
-| 修改 | `static/js/app.js`、`static/js/classroom-insights.js`（多条队列替代单条） |
 | 测试 | 接口测试（多 Hint 并存、未确认不发送、过期、权限、并发） |
 | 文档 | 新字段说明、接口文档、迁移说明 |
 
@@ -205,7 +205,8 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 | `gca_engine/engagement/hint_contracts.py`、`protocols.py`、`triggers.py` | 岳柔 | 只读 import |
 | `app/services/hint_context_service.py`、`hint_candidate_service.py`、`hint_scheduler.py`、`app/realtime/speech.py` | 岳柔 | 调函数 |
 | `multimodal/prompts/hint.py`、`app/services/hint_generator.py`、`hint_evaluation.py` | 葛艾蓝 | 调 `generate_hint()` / `evaluate_hint_effect()` |
-| `app/models/hint.py`、`transcript.py`、`app/routers/hints.py`、`static/js/*` | 陈虹宇 | 只读 ORM / 走接口 |
+| `app/models/hint.py`、`transcript.py`、`app/routers/hints.py` | 陈虹宇 | 只读 ORM / 走接口 |
+| `static/js/*`（前端） | **前端同学** | 不归我们 |
 | `multimodal/client.py`、`analyzer.py`、`hint_context.py`（multimodal 那个）、`protocols.py`（multimodal 那个） | **已合入，不动** | 直接用 |
 
 ⚠️ `protocols.py` 的 `HINT_TYPES` 一改，全仓 `hint_type` 相关测试都会受影响——**改前先搜、改后跑全量**。
@@ -216,13 +217,13 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 
 1. 岳柔 → 先交 `hint_contracts.py` + **五场景模拟数据**（共同起点）
 2. 葛艾蓝、陈虹宇拿模拟数据开工，互不阻塞
-3. 联调：**岳柔 → 葛艾蓝 → 陈虹宇 → 前端**，最后由岳柔 `run_hint_pipeline` 整链路
+3. 联调：**岳柔 → 葛艾蓝 → 陈虹宇**（后端链路），最后由岳柔 `run_hint_pipeline` 整链路（前端对接另由前端同学做）
 
 | 周 | 岳柔 | 葛艾蓝 | 陈虹宇 |
 |---|---|---|---|
 | W1 | 契约 + 模拟数据 + 3 个新规则 | 五场景 Prompt 草稿 + 假客户端测试 | 表设计 + 迁移草稿 + 接口清单 |
-| W2 | 触发管理 + 主流程 | 生成 + 评估 + 两轮 | 接口 + 存储 + 前端 |
-| W3 | 联调 | 接真实上下文 | 联调前端/发送 |
+| W2 | 触发管理 + 主流程 | 生成 + 评估 + 两轮 | 接口 + 存储 |
+| W3 | 联调 | 接真实上下文 | 联调发送 |
 | W4 | 总验收 | 总验收 | 总验收 |
 
 ---
@@ -334,13 +335,12 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 
 ```
 你是这个仓库的开发者。我在做「三维多模态 Hint」的下一阶段，你负责成员三的部分：
-数据库、接口、前端交互。
+数据库、后端接口。
 
 【先读】
 - docs/multimodal_hint_design_next.md（§3.6 状态、§7 审核发送、§9 数据库改动）
 - app/models/hint.py（HintLog）、app/models/transcript.py
 - app/routers/hints.py、app/services/hint_candidate_service.py
-- static/js/app.js（classroomHintCooldownMs、showClassroomHint）、static/js/classroom-insights.js
 
 【必须实现】
 1) app/models/hint.py：HintLog 加 11 列
@@ -352,8 +352,7 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 5) 新增 app/services/hint_repository.py 与 hint_delivery.py：
    get_meeting_state / get_hint_history / get_cognitive / save_cognitive / get_or_windows
    reserve_hint / complete_hint / dispatch_hint / expire_hints / save_evaluation
-6) 前端：多条 Hint 同屏、类型/触发依据、过期倒计时、编辑/确认/忽略、待发数量角标；
-   个人提示只有目标学生可见；不再一次只显示一条。
+6) 不做前端：多条卡片、倒计时、编辑框、角标归前端同学；你只交后端接口 + 文档。
 
 【必须遵守】
 - 不做 discussion_sessions 轮次表（P2）；不加 discussion_id。
@@ -363,7 +362,6 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 
 【验收】
 - 接口测试：多 Hint 并存、独立处理、未确认不发送、过期、权限、并发。
-- 前端：多条队列、编辑发送、倒计时。
 - 交接口文档（请求/响应示例）与迁移说明。
 ```
 
@@ -371,7 +369,7 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 
 ## 6. 开工前要确认的几件事
 
-1. **人名对应（2026-12-21 已调整）**：**岳柔 = 成员一**（数据接入 + 五类触发 + 主流程）；**葛艾蓝 = 成员二**（生成 + 认知深化 + 评估）；**陈虹宇 = 成员三**（数据库 / 接口 / 前端）。
+1. **人名对应（2026-12-21 已调整）**：**岳柔 = 成员一**（数据接入 + 五类触发 + 主流程）；**葛艾蓝 = 成员二**（生成 + 认知深化 + 评估）；**陈虹宇 = 成员三**（数据库 / 后端接口）。
 2. **三维结果容器**：小组级是「数组」（设计文档 §3.3），需葛艾蓝确认后补进协议文档。
 3. **三个新阈值**（相关度 40 / OR 阈值 / 认知深化条数）要真实数据校准，先做成配置。
 4. **`relevance_score==0` 的语义**：加 `relevance_status` 前先确认 0 是「评 0 分」还是「没评上」。
