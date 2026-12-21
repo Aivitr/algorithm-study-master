@@ -323,8 +323,9 @@ _context     _candidates    _evidence         (HintOutput)    / expired
 ```python
 from gca_engine.engagement.multimodal.hint_context import with_multimodal_evidence
 
-adapted = with_multimodal_evidence(candidate, results, meeting_id="117",
-                                   dimensions=("emotional", "behavioral", "cognitive"))
+adapted = with_multimodal_evidence(
+    candidate, results, meeting_id="117", dimensions=("emotional", "behavioral", "cognitive")
+)
 ```
 
 行为（读源码确认）：候选没有 `trigger_reason` 或 `target_type` 非法 → 原样返回；先按 `meeting_id` 过滤；学生级只留 `student_id == str(target_user_id)` 的；每个维度只取 `status == "success"` **且** `evidence` 非空的；放进 `candidate["evidence"]["multimodal"]`，**原有 `evidence` 其它键保留**；没有可用证据就不加这个键。
@@ -342,10 +343,13 @@ adapted = with_multimodal_evidence(candidate, results, meeting_id="117",
 ```python
 from gca_engine.engagement.multimodal.client import ModelClient, ModelConfig
 
-client = ModelClient(ModelConfig(model="qwen3.8-flash", base_url=..., api_key_env=...,
-                                 max_images=0, timeout=30))
-raw = client.complete_json(system_prompt, user_prompt, required_fields=("status", "hint_content", ...))
-out = HintOutput.from_dict(raw)      # 严格校验；失败 → failed，不发送
+client = ModelClient(
+    ModelConfig(model="qwen3.8-flash", base_url=..., api_key_env=..., max_images=0, timeout=30)
+)
+raw = client.complete_json(
+    system_prompt, user_prompt, required_fields=("status", "hint_content", ...)
+)
+out = HintOutput.from_dict(raw)  # 严格校验；失败 → failed，不发送
 ```
 
 `ModelError` 按 `code` 分支；`temperature=0`；`prompt_version` 入库；Prompt 放 `gca_engine/engagement/multimodal/prompts/hint.py`（新）。
