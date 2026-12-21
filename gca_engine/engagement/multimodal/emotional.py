@@ -209,7 +209,7 @@ def _coerce_label(raw: Any) -> str:
         if part in LABEL_ALIASES:
             return LABEL_ALIASES[part]
 
-    raise ModelOutputError(f"不在九类枚举内的情绪标签：{raw!r}", code="invalid_label")
+    raise ModelOutputError("不在九类枚举内的情绪标签", code="invalid_label")
 
 
 def _normalize_evidence(raw: Any, limit: int) -> list[str]:
@@ -338,16 +338,16 @@ def analyze_emotional_multimodal(
     try:
         prepared = _subsample(list(frames or []), max_frames)
         data_urls = [_to_data_url(frame) for frame in prepared]
-    except (OSError, TypeError, ValueError, ImportError) as exc:
+    except (OSError, TypeError, ValueError, ImportError):
         return _build_result(
             student_id=normalized_student,
             timestamp=resolved_timestamp,
             status=STATUS_ERROR,
             label=None,
-            description=f"画面预处理失败：{exc}",
+            description="画面预处理失败",
             evidence=[],
             error_code="invalid_frame",
-            error_message=str(exc),
+            error_message="画面预处理失败",
         )
 
     if not data_urls:
@@ -376,16 +376,40 @@ def analyze_emotional_multimodal(
             required_fields=OUTPUT_FIELDS,
         )
     except Exception as exc:  # noqa: BLE001 —— 任何调用失败都归为 error，不外抛
-        code = str(getattr(exc, "code", None) or "model_call_failed")
+        code = getattr(exc, "code", None)
+        if code not in (
+            "timeout",
+            "connection_error",
+            "server_error",
+            "request_rejected",
+            "rate_limited",
+            "invalid_json",
+            "invalid_config",
+            "invalid_input",
+            "unsupported_images",
+            "missing_api_key",
+            "invalid_image",
+            "invalid_response",
+            "empty_output",
+            "refused",
+            "truncated_output",
+            "invalid_output",
+        ):
+            code = "model_call_failed"
+        message = (
+            "连接超时"
+            if code == "timeout" or isinstance(exc, TimeoutError) or str(exc) == "连接超时"
+            else "模型调用失败"
+        )
         return _build_result(
             student_id=normalized_student,
             timestamp=resolved_timestamp,
             status=STATUS_ERROR,
             label=None,
-            description=f"模型调用失败：{exc}",
+            description=message,
             evidence=[],
             error_code=code,
-            error_message=str(exc),
+            error_message=message,
         )
 
     # ---- 3. 解析与校验
@@ -408,6 +432,8 @@ def analyze_emotional_multimodal(
         description = payload.get("description")
         description = description.strip() if isinstance(description, str) else ""
 
+        if not description:
+            raise ModelOutputError("缺少情感描述", code="invalid_description")
         evidence = _normalize_evidence(payload.get("evidence"), max_evidence)
 
         if label != "neutral" and not evidence:
