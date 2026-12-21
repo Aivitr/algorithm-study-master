@@ -1,7 +1,7 @@
 # Hint 下一阶段 · 三人分工（含 AI 可直接使用的实现说明）
 
 **日期**：2026-12-21　·　基线：`feat/gca` 快照（三维分析已完成）
-**依据**：`hint实现分工.pdf`（参考稿，初步）+ 已交付代码 + `docs/multimodal_hint_design.md`
+**依据**：`hint实现分工.pdf`（参考稿，初步）+ 已交付代码 + `docs/multimodal_hint_design_next.md`
 **读法**：人看 §0–§3 即可；**把 §5 里自己那一段整段粘给 AI，它就能直接开工**。
 
 ---
@@ -128,7 +128,7 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 | 新增 | `app/services/hint_generator.py`（`build_hint_prompt()`、`generate_hint()`） |
 | 新增 | `app/services/hint_evaluation.py`（`collect_cognitive()`、`evaluate_hint_effect()`、`build_followup_candidate()`） |
 | 测试 | `tests_safe/gca/multimodal/test_hint_prompt.py`（5 场景、匿名化、字数、**用假客户端**）、两轮流转测试 |
-| 文档 | 五场景 Prompt 说明；评估五档判定说明；`docs/multimodal_hint_design.md`（已写好） |
+| 文档 | 五场景 Prompt 说明；评估五档判定说明；`docs/multimodal_hint_design_next.md`（已写好） |
 
 **要提供的函数**
 
@@ -239,7 +239,7 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 数据接入、五类触发规则、触发管理与主流程集成。
 
 【先读】
-- docs/multimodal_hint_design.md（§2 五类场景、§3.1 HintContext、§3.2 HintCandidate、§4 阈值）
+- docs/multimodal_hint_design_next.md（§2 五类场景、§3.1 HintContext、§3.2 HintCandidate、§4 阈值）
 - gca_engine/engagement/protocols.py（HINT_TYPES / HintCandidate）
 - gca_engine/engagement/triggers.py（HintTriggerConfig / 两个已有规则）
 - gca_engine/engagement/multimodal/hint_context.py（with_multimodal_evidence，已合入，不要改）
@@ -292,7 +292,7 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 大模型生成、认知深化两轮、效果评估。
 
 【先读】
-- docs/multimodal_hint_design.md（§6 生成、§8 认知深化、§3.4 HintOutput、§3.5 HintEvaluation）
+- docs/multimodal_hint_design_next.md（§6 生成、§8 认知深化、§3.4 HintOutput、§3.5 HintEvaluation）
 - gca_engine/engagement/multimodal/protocols.py（HintOutput、validate_hint_input_fields、HINT_INPUT_FIELDS）
 - gca_engine/engagement/multimodal/client.py（ModelClient / ModelConfig / ModelError）
 - gca_engine/engagement/multimodal/emotional.py 与 prompts/emotional.py（已有风格可参考）
@@ -337,7 +337,7 @@ filter_hint_candidates → evaluate_hint_effect() → save_evaluation
 数据库、接口、前端交互。
 
 【先读】
-- docs/multimodal_hint_design.md（§3.6 状态、§7 审核发送、§9 数据库改动）
+- docs/multimodal_hint_design_next.md（§3.6 状态、§7 审核发送、§9 数据库改动）
 - app/models/hint.py（HintLog）、app/models/transcript.py
 - app/routers/hints.py、app/services/hint_candidate_service.py
 - static/js/app.js（classroomHintCooldownMs、showClassroomHint）、static/js/classroom-insights.js

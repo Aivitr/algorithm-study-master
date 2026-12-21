@@ -1,4 +1,4 @@
-# 三维多模态 Hint 设计
+# 三维多模态 Hint 设计（下一阶段）
 
 岳柔 · 2026-12-21 · 基线 `feat/gca`（三维分析已合入）
 配套：`docs/multimodal_hint_division.md`（分工 + AI 开工指令）· 权威协议：`docs/multimodal_api_protocol.md`
