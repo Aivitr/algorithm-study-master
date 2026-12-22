@@ -133,6 +133,8 @@
 
 Hint 输入字段为 `group_id`、`discussion_topic`、`stage`、`trigger_reason`、`gca_metrics`、`emotion_result`、`behavior_result`、`cognitive_result`、`discussion_context`、`recent_hints`。`validate_hint_input_fields()` 只检查字段名称和已明确的已提供值类型。当 `gca_metrics` 和 `recent_hints` 已提供且非 `null` 时，分别要求 JSON 对象和数组。这个阶段的校验允许字段省略或留空，请求可用性由后续接入流程确定。三维结果沿用各自结构，量化指标保留原样。小组级引导使用相关成员，个人引导明确目标身份，只取与触发原因相关的时间段。缺失数据不能作为负面证据。
 
+`emotion_result`、`behavior_result`、`cognitive_result` 三个字段是三维结果容器，取值为 `MultimodalResult` envelope 的数组：个人级含目标学生一个 envelope，小组级含相关成员各自的 envelope，无结果传 `[]` 或省略。每个 envelope 即上文「三维结果」表的六个字段 `dimension`、`student_id`、`timestamp`、`status`、`analysis`、`evidence`。
+
 | 输出字段 | 类型或取值 |
 | --- | --- |
 | `status` | `generated`、`no_hint` |
@@ -182,6 +184,6 @@ Hint 进入教师审核后才能发送。候选规则、模型调用、审核和
 | --- | --- | --- |
 | 第 5、8 页字段表使用 `emotional`、`behavioral`，第 16 页 Hint 示例使用 `emotion`、`behavior` | Hint 嵌套分析结果的反序列化 | 请岳柔与陈虹宇核对示例，保留字段定义表的维度枚举供三维结果使用。 |
 | 第 11 页七项观察内容与第 12 页六种类型的完整映射未定义 | 认知 Prompt 和人工复核样例 | 确认边界样例及归类依据，尤其是解释理由、回应、整合与观点修正。 |
-| 第 15–17 页未给出小组多成员容器和学生目标 ID 结构 | Hint 输入全量验证及调用 | 对齐小组结果分组、学生目标标识位置和缺失维度表示。 |
+| 第 15–17 页未给出小组多成员容器和学生目标 ID 结构 | Hint 输入全量验证及调用 | 已定：三维结果容器为数组（见上文 Hint 协议节），目标学生由 `HintCandidate.target_user_id` 标识、成员由 envelope 的 `student_id` 标识。 |
 | 第 17–18 页列出 Hint 优先级，未明确 `generated` 是否可使用 `priority: "none"` | Hint 输出状态与优先级组合 | 请 Hint 负责人给出状态和优先级的对应规则。 |
 | 第 10–13 页要求按轮次和 speaker 组织，实际 `Utterance` 只含相对时间和 `speaker_id` | 认知证据的定位、轮次以及合并或声纹回退记录的可靠性 | 先确认现有权威身份来源及可追溯轮次，明确哪些记录可进入身份映射。 |
