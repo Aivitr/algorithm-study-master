@@ -14,12 +14,11 @@ from datetime import datetime, timedelta
 from threading import Lock
 from typing import Any, cast
 
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models import HintLog, Meeting, Transcript, User
-from app.realtime.registry import manager
 from app.services.engagement_service import build_utterances
+from app.services.hint_context_service import build_hint_context, online_member_ids  # noqa: F401  # 旧 import 兼容
 from app.services.llm_service import llm
 from app.services.observability_service import record_run
 from gca_engine.engagement import (
@@ -27,6 +26,7 @@ from gca_engine.engagement import (
     HintTriggerState,
     compute_hint_candidates,
 )
+from gca_engine.engagement.multimodal.hint_context import with_multimodal_evidence
 
 PROMPT_VERSION = "topic_suggestion_v1"
 AGENT_PROMPT_VERSION = "group_analysis_v1"
@@ -131,20 +131,32 @@ def create_pending_hint(
         return None
 
 
-def online_member_ids(meeting_id: int, db: Session) -> list[str]:
-    """把 WS 连接名映射成 User.id 字符串；教师排除，无学生在线时返回空列表。"""
-    names = {str(name) for name in manager.get_online_members(meeting_id)}
-    if not names:
-        return []
-
-    users = db.query(User).filter(or_(User.username.in_(names), User.student_id.in_(names))).all()
-    return sorted({str(user.id) for user in users if user.role != "teacher"})
-
-
 def _now_second(meeting: Meeting, last_utterance_second: float) -> float:
     if meeting.started_at is None:
         return last_utterance_second
     return max(0.0, (datetime.now() - meeting.started_at).total_seconds())
+
+
+def _active_cognitive_students(db: Session, meeting_id: int, candidates: list[dict]) -> set[str]:
+    """有进行中认知引导任务的学生（待审或已发未结），不再给他们开新任务。"""
+    student_ids = {
+        str(item.get("target_user_id"))
+        for item in candidates
+        if item.get("hint_type") == "cognitive_deepening" and item.get("target_user_id")
+    }
+    if not student_ids:
+        return set()
+    rows = (
+        db.query(HintLog.target_user_id)
+        .filter(
+            HintLog.meeting_id == meeting_id,
+            HintLog.hint_type == "cognitive_deepening",
+            HintLog.status.in_(("candidate", "sent")),
+            HintLog.target_user_id.in_(student_ids),
+        )
+        .all()
+    )
+    return {str(row[0]) for row in rows}
 
 
 def evaluate_hint_candidates(
@@ -152,8 +164,15 @@ def evaluate_hint_candidates(
     db: Session,
     *,
     now_second: float | None = None,
+    dimension_results: list[dict] | None = None,
 ) -> dict:
-    """评估一次 Hint 候选；只产出候选，不调用 LLM、不发送消息。"""
+    """评估一次 Hint 候选（五类）；只产出候选，不调用 LLM、不发送消息。
+
+    - 数据接入：build_hint_context 组装 HintContext（GCA 量化 + 可选的模型三维定性）。
+    - 五类规则：compute_hint_candidates 一次算完；缺哪类数据就跳过哪些场景。
+    - 三维证据：调用已合入的 with_multimodal_evidence() 挂到 evidence.multimodal。
+    - 同一学生已有认知引导任务 → 不再开新的 cognitive_deepening。
+    """
     meeting, utterances = build_utterances(meeting_id, db)
     if meeting is None:
         return {"status": "not_found", "meeting_id": meeting_id, "candidates": []}
@@ -165,22 +184,60 @@ def evaluate_hint_candidates(
     ]
     last_second = max(points, default=0.0)
     now = float(now_second) if now_second is not None else _now_second(meeting, last_second)
-    online = online_member_ids(meeting_id, db)
+
+    context = build_hint_context(db, meeting_id, now, dimension_results=dimension_results)
+    if context is None:
+        return {"status": "not_found", "meeting_id": meeting_id, "candidates": []}
+
+    relevance_scores = {
+        item["utterance_id"]: item["relevance_score"]
+        for item in context.utterances
+        if item.get("relevance_status") == "valid" and item.get("relevance_score") is not None
+    }
+    cognitive_labels = {
+        item["utterance_id"]: item["cognitive_types"] for item in context.cognitive_results
+    }
     candidates = compute_hint_candidates(
         str(meeting_id),
         utterances,
         now_second=now,
         state=_state_for(meeting_id),
-        online_members=online,
+        online_members=context.online_students,
+        relevance_scores=relevance_scores,
+        gca_metrics=context.gca_metrics,
+        cognitive_labels=cognitive_labels,
     )
+    candidate_dicts = [candidate.to_dict() for candidate in candidates]
+
+    active = _active_cognitive_students(db, meeting_id, candidate_dicts)
+    if active:
+        candidate_dicts = [
+            item
+            for item in candidate_dicts
+            if not (
+                item.get("hint_type") == "cognitive_deepening"
+                and str(item.get("target_user_id")) in active
+            )
+        ]
+
+    if context.dimension_results:
+        candidate_dicts = [
+            with_multimodal_evidence(
+                item,
+                context.dimension_results,
+                meeting_id=str(meeting_id),
+                dimensions=("emotional", "behavioral", "cognitive"),
+            )
+            for item in candidate_dicts
+        ]
 
     return {
         "status": "success",
         "meeting_id": meeting_id,
         "now_second": now,
-        "candidate_count": len(candidates),
-        "online_member_count": len(online),
-        "candidates": [candidate.to_dict() for candidate in candidates],
+        "candidate_count": len(candidate_dicts),
+        "online_member_count": len(context.online_students),
+        "candidates": candidate_dicts,
     }
 
 
