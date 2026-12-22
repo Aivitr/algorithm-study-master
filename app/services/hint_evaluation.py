@@ -6,9 +6,11 @@ from collections.abc import Mapping
 from datetime import datetime
 from math import isfinite
 
+from gca_engine.engagement.hint_contracts import HintEvaluation
 from gca_engine.engagement.multimodal.client import ModelClient, ModelError
 from gca_engine.engagement.multimodal.prompts.hint import EVALUATION_PROMPT
 from gca_engine.engagement.multimodal.protocols import COGNITIVE_TYPES
+from gca_engine.engagement.protocols import HintCandidate
 
 
 def _get(row, key, default=None):
@@ -319,3 +321,150 @@ def _assess_responses(hint, ctx, *, client: ModelClient, final=False):
             cited.append(uid)
     action = _next_action(_get(hint, "round_number"), status) if status else None
     return status, action, ids, clean(reason.strip()), cited
+
+
+# ── 正式出口：评估结果与二轮候选（映射到岳柔的 HintEvaluation / HintCandidate）──
+
+_REASON_TEXT = {
+    "resolved": "已充分回应要求",
+    "partial": "已回应部分要求，仍缺关键理由或例子",
+    "unresolved": "原文清楚但未回应具体要求",
+    "insufficient": "后续有效发言不足三条",
+    "not_required": "非认知场景无需认知评估",
+}
+
+# 二轮触发原因（暂定：由评估结果反推，待岳柔确认正式口径）
+_FOLLOWUP_REASON = {
+    "deepen": "该生对首轮追问回应不充分，需继续深化",
+    "retry_easier": "该生未回应首轮追问要求，降低难度重试",
+}
+
+
+def _as_hint_id(value):
+    """把 hint 记录 id 规范成正整数；非正数 / 非法值抛 ValueError。"""
+    if isinstance(value, bool):
+        raise ValueError("hint_id 必须是正整数")
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError("hint_id 必须是正整数") from None
+
+
+def evaluate_hint_effect(hint, later_ctx, *, client=None, assessment=None, final=False):
+    """正式出口一：把一次已发送提示的评估结果映射为 HintEvaluation。
+
+    - 非认知场景：无需评估 → not_required / end（round_number 取 hint 的值，缺省 1）。
+    - 认知场景：复用 _evaluate_sent 收集本人后续三条有效发言；未收齐且未截止时
+      返回 None（等待，不写终态）。收齐后用显式 assessment 或注入的 client 判定，
+      映射为 HintEvaluation。模型路径必须显式注入 client。
+    """
+    if _get(hint, "hint_type") != "cognitive_deepening":
+        if _get(hint, "status") != "sent" or not _id(_get(hint, "meeting_id")):
+            raise ValueError("需要实际发送的提示记录")
+        return HintEvaluation(
+            hint_id=_as_hint_id(_get(hint, "id")),
+            round_number=_get(hint, "round_number", 1),
+            evaluation_status="not_required",
+            evaluation_reason=_REASON_TEXT["not_required"],
+            evidence_ids=[],
+            next_action="end",
+        )
+
+    if assessment is not None:
+        status, action, ids = _evaluate_sent(hint, later_ctx, assessment=assessment, final=final)
+        if status is None:
+            return None
+        return HintEvaluation(
+            hint_id=_as_hint_id(_get(hint, "id")),
+            round_number=_get(hint, "round_number"),
+            evaluation_status=status,
+            evaluation_reason=_REASON_TEXT[status],
+            evidence_ids=ids,
+            next_action=action,
+        )
+
+    probe, probe_action, ids = _evaluate_sent(hint, later_ctx, final=final)
+    if probe is not None:
+        # 规则已定终态：final=True 且不足三条 → insufficient（无需模型）。
+        return HintEvaluation(
+            hint_id=_as_hint_id(_get(hint, "id")),
+            round_number=_get(hint, "round_number"),
+            evaluation_status=probe,
+            evaluation_reason=_REASON_TEXT[probe],
+            evidence_ids=ids,
+            next_action=probe_action,
+        )
+    if len(ids) < 3:
+        return None  # 未收齐且未截止：等待，不写终态
+    if client is None:
+        raise ValueError("模型评估需显式注入 ModelClient")
+    status, action, ids, reason, _cited = _assess_responses(
+        hint, later_ctx, client=client, final=final
+    )
+    if status is None:
+        return None
+    return HintEvaluation(
+        hint_id=_as_hint_id(_get(hint, "id")),
+        round_number=_get(hint, "round_number"),
+        evaluation_status=status,
+        evaluation_reason=reason,
+        evidence_ids=ids,
+        next_action=action,
+    )
+
+
+def build_followup_candidate(original, evaluation, *, now_second=None):
+    """正式出口二：首轮 partial/unresolved 时构造二轮候选，否则返回 None。
+
+    复用 _followup 的校验（首轮 sent、父子关系、三条互异证据、动作一致），产出
+    真实 HintCandidate：round_number=2、parent_hint_id=首轮 id、evidence_ids 取
+    评估的三条窗口 id。
+
+    暂定（待岳柔确认口径）：window/generated_at 用 now_second（未传时退回首轮
+    window 的 end_second，再缺省 0）；dedupe_key 加 :round2:{parent} 后缀以区别于
+    首轮键；trigger_reason 由 next_action 反推；evidence 只放本次评估的真实结果，
+    不编造二轮认知标签。
+    """
+    followup = _followup(original, evaluation)
+    if followup is None:
+        return None
+    _, raw_parent, action = followup
+    parent = _as_hint_id(raw_parent)
+    meeting_id = _id(_get(original, "meeting_id"))
+    target = _id(_get(original, "target_user_id"))
+    status = _get(evaluation, "evaluation_status")
+    ids = [_id(uid) for uid in _get(evaluation, "evidence_ids")]
+
+    now = now_second
+    if isinstance(now, bool) or not isinstance(now, (int, float)) or not isfinite(float(now)):
+        now = None
+    if now is None:
+        orig_window = _get(original, "window")
+        end = _get(orig_window, "end_second") if isinstance(orig_window, Mapping) else None
+        if isinstance(end, (int, float)) and not isinstance(end, bool) and isfinite(float(end)):
+            now = float(end)
+    if now is None:
+        now = 0.0
+    now = float(now)
+    if now < 0:
+        raise ValueError("now_second 必须是 >= 0 的有限数字")
+
+    return HintCandidate(
+        meeting_id=meeting_id,
+        hint_type="cognitive_deepening",
+        target_type="student",
+        target_user_id=target,
+        window={"start_second": max(0.0, now - 300.0), "end_second": now},
+        trigger_reason=_FOLLOWUP_REASON[action],
+        evidence={
+            "evaluation_status": status,
+            "next_action": action,
+            "parent_hint_id": parent,
+        },
+        data_status="ok",
+        generated_at=now,
+        dedupe_key=f"cognitive_deepening:{meeting_id}:student:{target}:round2:{parent}",
+        evidence_ids=ids,
+        round_number=2,
+        parent_hint_id=parent,
+    )
