@@ -11,6 +11,7 @@ from app.services.hint_evaluation import (
     _responses,
     collect_cognitive,
 )
+from gca_engine.engagement.hint_contracts import HintContext
 from gca_engine.engagement.multimodal.client import ModelClient, ModelError
 
 
@@ -71,6 +72,63 @@ def test_target_cognitive(ctx):
         label(100),
     ]
     assert collect_cognitive(ctx, 2) == [label(11), label(20)]
+
+
+def test_collect_cognitive_real_structure():
+    """岳柔真实 cognitive_results 结构：无 evidence 键，student_id/utterance_id 为字符串。
+
+    _get(r, "evidence", True) 靠默认值兜住；description 只是被忽略，不影响收集。
+    空标签、非 success、跨会议/越界的记录都要被排除。
+    """
+    ctx = HintContext(
+        meeting_id="117",
+        meeting_status="running",
+        now=40.0,
+        utterances=[
+            dict(student_id="52", utterance_id="201", text="观点一", timestamp=10.0),
+            dict(student_id="52", utterance_id="202", text="观点二", timestamp=20.0),
+            dict(student_id="52", utterance_id="203", text="观点三", timestamp=30.0),
+        ],
+        cognitive_results=[
+            {
+                "student_id": "52",
+                "utterance_id": "201",
+                "cognitive_types": ["opinion_expression"],
+                "description": "表达观点",
+                "status": "success",
+            },
+            {
+                "student_id": "52",
+                "utterance_id": "202",
+                "cognitive_types": ["reflection"],
+                "description": "反思",
+                "status": "success",
+            },
+            {
+                "student_id": "52",
+                "utterance_id": "203",
+                "cognitive_types": [],
+                "description": "无标签",
+                "status": "success",
+            },
+            {
+                "student_id": "52",
+                "utterance_id": "204",
+                "cognitive_types": ["opinion_expression"],
+                "description": "非成功",
+                "status": "error",
+            },
+            {
+                "student_id": "52",
+                "utterance_id": "205",
+                "cognitive_types": ["opinion_expression"],
+                "description": "别班",
+                "status": "success",
+                "meeting_id": "118",
+            },
+        ],
+    )
+    assert [r["utterance_id"] for r in collect_cognitive(ctx, "52")] == ["201", "202"]
 
 
 def test_first_three_without_guessing(ctx, hint):
