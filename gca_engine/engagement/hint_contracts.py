@@ -36,6 +36,10 @@ class HintContext:
         meeting_id:       课堂 ID（字符串）。
         meeting_status:   meeting.status（只有 running 才检测）。
         now:              当前时刻（课堂相对秒数，与 Utterance.timestamp 同一零点）。
+        discussion_topic: 课堂主题（来自 meeting.topic；没有就 ""）。
+                          生成时直接填 Hint 输入的 discussion_topic。
+        stage:            讨论阶段（没有值就 "讨论中"）。
+                          生成时直接填 Hint 输入的 stage。
         online_students:  在线学生 user_id（字符串）列表。
         utterances:       有效学生发言，每项是 dict：
                           utterance_id / student_id / text / timestamp / end_time /
@@ -50,6 +54,8 @@ class HintContext:
     meeting_id: str
     meeting_status: str
     now: float
+    discussion_topic: str = ""
+    stage: str = "讨论中"
     online_students: list[str] = field(default_factory=list)
     utterances: list[dict] = field(default_factory=list)
     gca_metrics: dict = field(default_factory=dict)
@@ -69,6 +75,10 @@ class HintContext:
             or self.now < 0
         ):
             raise ValueError("now 必须是 >= 0 的有限数字（课堂相对秒数）")
+        if not isinstance(self.discussion_topic, str):
+            raise ValueError("discussion_topic 必须是字符串")
+        if not isinstance(self.stage, str):
+            raise ValueError("stage 必须是字符串")
         for name in (
             "online_students",
             "utterances",

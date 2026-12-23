@@ -210,10 +210,16 @@ def build_hint_context(
         gca_metrics = {}
 
     dimension_results = list(dimension_results or [])
+    topic = getattr(meeting, "topic", None)
+    discussion_topic = topic.strip() if isinstance(topic, str) else ""
+    raw_stage = getattr(meeting, "stage", None)
+    stage = raw_stage.strip() if isinstance(raw_stage, str) and raw_stage.strip() else "讨论中"
     return HintContext(
         meeting_id=str(meeting_id),
         meeting_status=str(meeting.status),
         now=float(now),
+        discussion_topic=discussion_topic,
+        stage=stage,
         online_students=online_member_ids(meeting_id, db),
         utterances=utterance_dicts,
         gca_metrics=gca_metrics,

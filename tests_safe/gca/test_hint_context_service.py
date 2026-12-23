@@ -74,7 +74,7 @@ def _cognitive_dimension(original_text: str) -> dict:
 
 class TestBuildHintContext(unittest.TestCase):
     def setUp(self):
-        self.meeting = SimpleNamespace(status="running", started_at=None)
+        self.meeting = SimpleNamespace(status="running", started_at=None, topic="光合作用讨论")
         self.utterances = [
             _utterance("201", "这是一个观点", 10.0),
             _utterance("202", "补充一下", 20.0),
@@ -101,6 +101,8 @@ class TestBuildHintContext(unittest.TestCase):
         self.assertEqual(ctx.meeting_id, "117")
         self.assertEqual(ctx.meeting_status, "running")
         self.assertEqual(ctx.now, 120.0)
+        self.assertEqual(ctx.discussion_topic, "光合作用讨论")
+        self.assertEqual(ctx.stage, "讨论中")
         self.assertEqual(ctx.online_students, ["52"])
         self.assertEqual(ctx.gca_metrics, {"status": "success"})
         self.assertEqual(len(ctx.utterances), 2)
@@ -111,6 +113,13 @@ class TestBuildHintContext(unittest.TestCase):
         self.assertEqual(ctx.hint_history, [])
         self.assertEqual(ctx.dimension_results, [])
         self.assertEqual(ctx.cognitive_results, [])
+
+    def test_stage_present_is_used_and_empty_topic_is_blank(self):
+        self.meeting.stage = "小组汇报"
+        self.meeting.topic = None
+        ctx = svc.build_hint_context(_FakeDB(transcripts=self.transcripts), 117, 120.0)
+        self.assertEqual(ctx.stage, "小组汇报")
+        self.assertEqual(ctx.discussion_topic, "")
 
     def test_now_defaults_to_last_utterance_without_started_at(self):
         ctx = svc.build_hint_context(_FakeDB(transcripts=self.transcripts), 117)
