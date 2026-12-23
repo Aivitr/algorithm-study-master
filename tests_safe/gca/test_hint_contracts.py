@@ -15,6 +15,8 @@ class TestHintContext(unittest.TestCase):
     def test_minimal_context(self):
         ctx = HintContext(meeting_id="117", meeting_status="running", now=120.0)
         self.assertEqual(ctx.meeting_id, "117")
+        self.assertEqual(ctx.discussion_topic, "")
+        self.assertEqual(ctx.stage, "讨论中")
         self.assertEqual(ctx.online_students, [])
         self.assertEqual(ctx.utterances, [])
         self.assertEqual(ctx.gca_metrics, {})
@@ -29,6 +31,8 @@ class TestHintContext(unittest.TestCase):
             meeting_id="117",
             meeting_status="running",
             now=120.0,
+            discussion_topic="光合作用与呼吸作用",
+            stage="小组讨论",
             online_students=["52", "53"],
             utterances=[
                 {
@@ -56,6 +60,8 @@ class TestHintContext(unittest.TestCase):
         )
         data = ctx.to_dict()
         self.assertEqual(data["online_students"], ["52", "53"])
+        self.assertEqual(data["discussion_topic"], "光合作用与呼吸作用")
+        self.assertEqual(data["stage"], "小组讨论")
         self.assertEqual(data["utterances"][0]["relevance_status"], "valid")
         self.assertEqual(data["cognitive_results"][0]["cognitive_types"], ["opinion_expression"])
         self.assertEqual(len(data["dimension_results"]), 1)
@@ -77,6 +83,12 @@ class TestHintContext(unittest.TestCase):
             HintContext(meeting_id="m1", meeting_status="running", now=1.0, utterances="x")
         with self.assertRaises(ValueError):
             HintContext(meeting_id="m1", meeting_status="running", now=1.0, gca_metrics=[])
+
+    def test_topic_stage_must_be_str(self):
+        with self.assertRaises(ValueError):
+            HintContext(meeting_id="m1", meeting_status="running", now=1.0, discussion_topic=1)
+        with self.assertRaises(ValueError):
+            HintContext(meeting_id="m1", meeting_status="running", now=1.0, stage=None)
 
     def test_enum_constants(self):
         self.assertEqual(RELEVANCE_STATUSES, ("valid", "missing", "invalid"))

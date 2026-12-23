@@ -237,6 +237,7 @@ _context     _candidates    _evidence         (HintOutput)    / expired
 ### 3.1 `HintContext`（**新增**，岳柔）
 
 `meeting_id`、`meeting_status`（`meeting.status == RUNNING` 才检测）、`now`、`online_students`、
+`discussion_topic`（课堂主题，取 `meeting.topic`）、`stage`（讨论阶段，没有值就是 `"讨论中"`）、
 `utterances[]`（`utterance_id`、`student_id`、`text`、`timestamp`、`end_time`、`relevance_score`、**`relevance_status`**，后者区分「0 分」与「没评」）、
 `gca_metrics`（§1 的 GCA 输出）、`cognitive_results[]`（`student_id`、`utterance_id`、`cognitive_types`、`description`、`status`）、
 `dimension_results[]`（`analyze_multimodal()` 的返回，每人一份）、`hint_history[]`。
