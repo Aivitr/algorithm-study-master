@@ -2,19 +2,17 @@
 
 证明成员二的 generate_hint 能直接吃岳柔产出的真实对象（dataclass），产出严格
 HintOutput，而不只是吃测试里手搓的 dict/SimpleNamespace。覆盖 compute_hint_candidates
-能产出的四类可生成场景：discussion_stall / low_participation / no_interaction /
-cognitive_deepening。off_topic 因真实 HintContext 尚无 discussion_topic 字段，
-生成侧会被 insufficient_evidence 卡住，单独断言（触发侧仍能出候选）。
+能产出的五类可生成场景：discussion_stall / low_participation / no_interaction /
+cognitive_deepening / off_topic（off_topic 依赖 HintContext.discussion_topic，
+岳柔已补上该字段）。
 """
 
 import json
 from unittest.mock import Mock
 
-import pytest
-
 from app.services.hint_generator import generate_hint
 from gca_engine.engagement.hint_contracts import HintContext
-from gca_engine.engagement.multimodal.client import ModelClient, ModelError
+from gca_engine.engagement.multimodal.client import ModelClient
 from gca_engine.engagement.multimodal.protocols import HintOutput
 from gca_engine.engagement.triggers import compute_hint_candidates
 from gca_engine.schemas import Utterance
@@ -175,8 +173,8 @@ def test_cognitive_deepening_contract():
     _assert_generated(cd[0], ctx)
 
 
-# ── 5. off_topic：规则侧能触发，但生成侧被真实 HintContext 缺 discussion_topic 卡住 ──
-def test_off_topic_generation_blocked_without_discussion_topic():
+# ── 5. off_topic：HintContext 已带 discussion_topic，正常生成 ──
+def test_off_topic_contract():
     utterances = [
         _utt("o1", "A", "聊点别的", 10.0),
         _utt("o2", "B", "最近天气不错", 20.0),
@@ -188,10 +186,11 @@ def test_off_topic_generation_blocked_without_discussion_topic():
         meeting_id=MEETING,
         meeting_status="running",
         now=now,
+        discussion_topic="本节课的讨论主题",
+        stage="讨论中",
         utterances=[_udict(u) for u in utterances],
     )
     candidates = _candidates(utterances, now=now, relevance_scores=relevance_scores)
     off = [c for c in candidates if c.hint_type == "off_topic"]
     assert len(off) == 1  # 触发侧正常产出候选
-    with pytest.raises(ModelError, match="insufficient_evidence"):
-        generate_hint(off[0], ctx, client=_client(off[0]))
+    _assert_generated(off[0], ctx)
