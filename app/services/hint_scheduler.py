@@ -16,6 +16,7 @@ from sqlalchemy import select
 from app.core.database import SessionLocal
 from app.models import Meeting
 from app.services.hint_candidate_service import generate_pending_hints
+from app.services.hint_evaluation_loop import evaluate_sent_hints
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ def evaluate_running_meetings() -> int:
         session = SessionLocal()
         try:
             created += len(generate_pending_hints(session, meeting_id))
+            evaluate_sent_hints(session, meeting_id)
         except Exception as exc:  # 单个课堂失败不影响其他课堂
             logger.warning("hint evaluation failed for meeting %s: %s", meeting_id, exc)
             session.rollback()
