@@ -142,7 +142,7 @@ def _default_now(meeting: Meeting, utterances: list[Any]) -> float:
     return max(points, default=0.0)
 
 
-def _hint_history(db: Session, meeting_id: int, limit: int = 100) -> list[dict]:
+def _hint_history(db: Session, meeting_id: int, meeting: Meeting, limit: int = 100) -> list[dict]:
     rows = (
         db.query(HintLog)
         .filter(HintLog.meeting_id == meeting_id)
@@ -152,15 +152,25 @@ def _hint_history(db: Session, meeting_id: int, limit: int = 100) -> list[dict]:
     )
     history: list[dict] = []
     for row in reversed(rows):
+        # sent_at 存墙钟时间，这里换算成课堂相对秒，与 utterance.timestamp 同一零点，
+        # 供二轮 _cognitive_context 重算首轮证据（_evaluate_sent → _responses）使用。
+        sent_at = None
+        if row.sent_at is not None and meeting.started_at is not None:
+            sent_at = (row.sent_at - meeting.started_at).total_seconds()
         history.append(
             {
                 "id": row.id,
+                "meeting_id": str(row.meeting_id),
                 "hint_type": row.hint_type,
                 "target_type": row.target_type,
                 "target_user_id": row.target_user_id,
                 "status": row.status,
                 "dedupe_key": row.dedupe_key,
                 "text": row.text,
+                "round_number": row.round_number,
+                "parent_hint_id": row.parent_hint_id,
+                "evaluation_status": row.evaluation_status,
+                "sent_at": sent_at,
                 "created_at": row.created_at.isoformat() if row.created_at else None,
             }
         )
@@ -219,5 +229,5 @@ def build_hint_context(
         gca_metrics=gca_metrics,
         cognitive_results=_cognitive_results(dimension_results, utterance_dicts),
         dimension_results=dimension_results,
-        hint_history=_hint_history(db, meeting_id),
+        hint_history=_hint_history(db, meeting_id, meeting),
     )
