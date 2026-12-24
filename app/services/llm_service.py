@@ -775,54 +775,6 @@ JSON 结构：
             print(f"生成练习题失败: {e}")
             return {"exercises": []}
 
-    def recommend_materials(self, discussion_context: List[Dict], topic: str) -> Dict:
-        topic = self._normalize_text(topic, 120)
-        context_text = self._normalize_context_lines(
-            discussion_context, max_items=8, each_len=80, total_len=480
-        )
-        cache_key = self._get_cache_key("recommend_materials", topic, context_text)
-        cached = self.cache.get(cache_key)
-        if cached:
-            return cached
-
-        prompt = f"""
-课程主题：{topic}
-核心讨论内容：
-{context_text}
-
-请推荐 3-5 个高相关学习材料，严格返回 JSON：
-{{
-  "materials": [
-    {{
-      "title": "材料标题",
-      "type": "article/video/book/paper",
-      "description": "50字内简介",
-      "relevance_reason": "20字内关联原因",
-      "url": "https://example.com"
-    }}
-  ],
-  "trigger_reason": "触发推荐的具体原因"
-}}
-"""
-        try:
-            result = self._call_json(prompt, temperature=0.35, max_tokens=520) or {}
-            result = self._validate_and_complement(result, ["materials", "trigger_reason"])
-            if len(result.get("materials", [])) < 3:
-                result["materials"] = result.get("materials", []) + [
-                    {
-                        "title": f"{topic}核心知识点解析",
-                        "type": "article",
-                        "description": f"帮助梳理{topic}相关的核心概念和应用场景",
-                        "relevance_reason": f"匹配{topic}当前学习需求",
-                        "url": f"https://example.com/{topic}",
-                    }
-                ] * (3 - len(result.get("materials", [])))
-            self.cache.set(cache_key, result)
-            return result
-        except Exception as e:
-            print(f"推荐学习材料失败: {e}")
-            return {"materials": [], "trigger_reason": ""}
-
     def monitor_class_atmosphere(
         self, recent_transcripts: List[Dict], emotion_stats: Dict, time_window_minutes: int = 5
     ) -> Dict:

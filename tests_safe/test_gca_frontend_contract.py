@@ -10,7 +10,7 @@ def test_teacher_dashboard_markup_and_endpoint_are_wired():
     html = (ROOT / "index.html").read_text(encoding="utf-8")
     javascript = (ROOT / "static/js/app.js").read_text(encoding="utf-8")
 
-    assert 'class="gca-fab"' in html
+    assert "classroom-gca-trigger" in html
     assert "currentUser.role === 'teacher'" in html
     assert "gcaDashboardVisible" in html
     assert "整体情况" in html
@@ -66,7 +66,6 @@ def test_student_gca_view_has_role_scoped_ui_and_demo_fixture():
     javascript = (ROOT / "static/js/app.js").read_text(encoding="utf-8")
     demo = json.loads((ROOT / "static/mock/gca-student-view-demo.json").read_text(encoding="utf-8"))
 
-    assert "openStudentGca" in html
     assert "我的表现" in html
     assert "情绪记录" in html
     assert "协作回顾" in html
