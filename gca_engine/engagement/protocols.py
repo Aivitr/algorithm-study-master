@@ -50,8 +50,14 @@ ENGAGEMENT_PROTOCOL_VERSION = "1.0"
 # 单维度数据状态：与整体 AnalysisStatus 7 种互不替代
 DIMENSION_STATUS = ("ok", "insufficient", "unavailable")
 
-# Hint 候选类型：本轮只有两类（正式任务文档限定）
-HINT_TYPES = ("low_participation", "discussion_stall")
+# Hint 候选类型：原有两类 + 下一阶段新增三类（见 docs/multimodal_hint_design_next.md §2）
+HINT_TYPES = (
+    "low_participation",
+    "discussion_stall",
+    "off_topic",
+    "no_interaction",
+    "cognitive_deepening",
+)
 
 # Hint 候选目标类型
 TARGET_TYPES = ("student", "group")
@@ -272,6 +278,10 @@ class HintCandidate:
     data_status: str
     generated_at: float
     dedupe_key: str
+    # ── 下一阶段新增（都有默认值，旧调用方不受影响）──
+    evidence_ids: list[str] = field(default_factory=list)  # 支撑判定的发言 id
+    round_number: int = 1  # 认知深化第几轮（1 或 2）
+    parent_hint_id: int | None = None  # 第二轮指向第一轮 hint id
 
     def __post_init__(self) -> None:
         if not isinstance(self.meeting_id, str) or not self.meeting_id.strip():
@@ -313,6 +323,22 @@ class HintCandidate:
             raise ValueError("generated_at 必须是 >= 0 的有限数字（课堂相对秒数）")
         if not isinstance(self.dedupe_key, str) or not self.dedupe_key.strip():
             raise ValueError("dedupe_key 必须是非空字符串")
+        if not isinstance(self.evidence_ids, list) or any(
+            not isinstance(item, str) or not item.strip() for item in self.evidence_ids
+        ):
+            raise ValueError("evidence_ids 必须是字符串列表")
+        if (
+            isinstance(self.round_number, bool)
+            or not isinstance(self.round_number, int)
+            or self.round_number < 1
+        ):
+            raise ValueError("round_number 必须是 >= 1 的整数")
+        if self.parent_hint_id is not None and (
+            isinstance(self.parent_hint_id, bool)
+            or not isinstance(self.parent_hint_id, int)
+            or self.parent_hint_id < 1
+        ):
+            raise ValueError("parent_hint_id 必须是正整数或 None")
 
     def to_dict(self) -> dict:
         return asdict(self)
