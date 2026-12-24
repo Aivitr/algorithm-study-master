@@ -1,8 +1,8 @@
 {
   "GET /": {
     "content_type": "text/html",
-    "digest": "24b3c63826110585",
-    "length": 330859,
+    "digest": "c70979910c66b5a9",
+    "length": 331681,
     "status": 200
   },
   "GET /api/active-groups/1": {
