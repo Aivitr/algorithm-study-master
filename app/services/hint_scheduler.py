@@ -17,6 +17,7 @@ from app.core.database import SessionLocal
 from app.models import Meeting
 from app.services.hint_candidate_service import generate_pending_hints
 from app.services.hint_evaluation_loop import evaluate_sent_hints
+from app.services.hint_generator import build_hint_client
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +36,14 @@ def evaluate_running_meetings() -> int:
         db.close()
 
     created = 0
+    # 每轮统一构建一次客户端并显式注入：未配置 GCA_MODEL_BASE_URL 时为 None，
+    # 生成侧按 failed 标记、评估侧继续等待，授权就绪后模型链路自动接通。
+    client = build_hint_client()
     for meeting_id in meeting_ids:
         session = SessionLocal()
         try:
-            created += len(generate_pending_hints(session, meeting_id))
-            evaluate_sent_hints(session, meeting_id)
+            created += len(generate_pending_hints(session, meeting_id, client=client))
+            evaluate_sent_hints(session, meeting_id, client=client)
         except Exception as exc:  # 单个课堂失败不影响其他课堂
             logger.warning("hint evaluation failed for meeting %s: %s", meeting_id, exc)
             session.rollback()

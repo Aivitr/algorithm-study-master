@@ -237,18 +237,32 @@ def build_hint_prompt(candidate, ctx):
         raise ModelError("invalid_input") from None
 
 
+def build_hint_client() -> ModelClient | None:
+    """按环境变量构建提示模型客户端；未配置 base_url 时返回 None（授权未就绪）。
+
+    生成与评估共用同一客户端：调度器每轮构建一次并显式注入，避免各函数各自
+    用默认配置、口径不一致（评估侧必须显式注入 client，否则永远走不到模型路径）。
+    """
+    base_url = os.getenv("GCA_MODEL_BASE_URL", "").strip()
+    if not base_url:
+        return None
+    return ModelClient(
+        ModelConfig(
+            "qwen3.8-flash",
+            base_url,
+            "GCA_MODEL_API_KEY",
+            max_images=0,
+            temperature=0,
+        )
+    )
+
+
 def generate_hint(candidate, ctx, *, client: ModelClient | None = None) -> HintOutput:
     system, user = build_hint_prompt(candidate, ctx)
     if client is None:
-        client = ModelClient(
-            ModelConfig(
-                "qwen3.8-flash",
-                os.getenv("GCA_MODEL_BASE_URL", ""),
-                "GCA_MODEL_API_KEY",
-                max_images=0,
-                temperature=0,
-            )
-        )
+        client = build_hint_client()
+        if client is None:
+            raise ModelError("invalid_config")
     try:
         raw = client.complete_json(
             system, user, required_fields=tuple(f.name for f in fields(HintOutput))

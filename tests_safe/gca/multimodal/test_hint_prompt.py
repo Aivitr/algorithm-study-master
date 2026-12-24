@@ -166,6 +166,8 @@ def test_bad_output(ctx, change):
 
 @pytest.mark.parametrize("length", [30, 80])
 def test_limits_and_config(ctx, length, monkeypatch):
+    # 默认客户端现在由 build_hint_client() 构建：需有 base_url 才会真正实例化。
+    monkeypatch.setenv("GCA_MODEL_BASE_URL", "http://localhost:1/v1")
     ctor = Mock()
     monkeypatch.setattr(gen, "ModelClient", ctor)
     ctor.return_value.complete_json.return_value = output(hint_content="问" * length)
