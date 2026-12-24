@@ -39,6 +39,13 @@ axios.interceptors.response.use(
         } else if (error.response) {
             console.error('响应状态:', error.response.status);
             console.error('响应数据:', error.response.data);
+            if (error.response.status === 401) {
+                const app = document.getElementById('app');
+                const vm = app && app.__vue__;
+                if (vm && vm.sessionToken) {
+                    vm.invalidateSession('登录已失效，请重新登录');
+                }
+            }
         } else {
             console.error('网络连接失败，请检查服务器是否启动');
         }
@@ -71,8 +78,24 @@ Vue.component('landing-page', {
     template: '#landing-page-tpl',
 });
 
+const SESSION_TOKEN_KEY = 'smartclass:session-token';
+const SESSION_USER_KEY = 'smartclass:session-user';
+// 仅用于本地界面验收：网址带 ?gca_demo=1 时读取静态合成数据，绝不写数据库。
+const GCA_DEMO_MODE = new URLSearchParams(window.location.search).get('gca_demo') === '1';
+const GCA_DEMO_DATA_URL = '/static/mock/gca-dashboard-demo.json';
+const STUDENT_GCA_DEMO_DATA_URL = '/static/mock/gca-student-view-demo.json';
+const GCA_METRIC_DEFINITIONS = [
+    { key: 'participation', label: '主动参与', description: '学生参与讨论和表达的程度' },
+    { key: 'internal_cohesion', label: '表达连贯', description: '当前表达与自己先前观点的延续程度' },
+    { key: 'overall_responsivity', label: '回应同伴', description: '发言与其他成员观点的关联程度' },
+    { key: 'social_impact', label: '推动讨论', description: '发言引发其他成员后续回应的程度' },
+    { key: 'newness', label: '新观点贡献', description: '相对于已有讨论带来的新信息' },
+    { key: 'communication_density', label: '信息表达密度', description: '单位表达中包含的语义信息' },
+];
+
 new Vue({
     el: '#app',
+    mixins: [window.ClassroomInsightsMixin || {}],
     data: {
         // 通用弹窗
         globalModal: { show: false, type: 'alert', icon: 'info', title: '', message: '', _resolve: null },
@@ -82,8 +105,27 @@ new Vue({
         activeTab: 'home',
         // 课堂标签页: 'chat' | 'history' | 'summary' | 'ai'
         classroomTab: 'chat',
+        classroomPanelCollapsed: true,
+        classroomPanelOpened: false,
+        classroomGroupPanel: false,
+        classroomPlaceholderPanel: null,
+        classroomEngagementTab: 0,
         // 用户信息
         currentUser: null,
+        // 跨标签页会话锁：同一浏览器配置同时只允许一个账号在线
+        sessionId: null,
+        sessionChannel: null,
+        sessionInvalidated: false,
+        sessionClaimedAt: null,
+        tabId: null,
+        deviceId: null,
+        sessionToken: null,
+        sessionHeartbeatTimer: null,
+        // 课堂锁：同一课堂只允许一个标签页进入（Web Locks，失败时降级 localStorage）
+        classroomLockRelease: null,
+        classroomLockMeetingId: null,
+        classroomLockFallbackKey: null,
+        classroomLockHeartbeat: null,
         // 声纹身份绑定
         voiceprintStatus: 'idle', // idle | loading | registered | unregistered | error
         voiceprintRecorder: null,
@@ -122,7 +164,7 @@ new Vue({
         // 目标完成弹窗
         goalCompletePopup: { show: false, goals: [], allDone: false },
         // 话题建议弹窗
-        topicSuggestion: { show: false, text: '', reason: '' },
+        topicSuggestion: { show: false, text: '', reason: '', hintId: null },
         classroomHintTimer: null,
         lastClassroomHintAt: 0,
         lastClassroomHintText: '',
@@ -132,14 +174,13 @@ new Vue({
         lastTopicSuggestionText: '',
         topicSuggestionCooldownMs: 180000,
         // 沉默检测定时器
-        silenceCheckTimer: null,
-        quietCheckTimer: null,
         // 登录表单
         loginForm: { student_id: '', password: '' },
         // 注册表单
         registerForm: { student_id: '', username: '', password: '', confirmPassword: '', role: 'student' },
         // 课堂表单
         classForm: { class_code: '', topic: '', materialUrl: '', templateId: '' },
+        classFormErrors: { class_code: '', topic: '' },
         // 上传的文件
         uploadedFile: null,
         // 弹窗状态
@@ -151,16 +192,21 @@ new Vue({
         aiLoading: false,
         // 课堂AI对话
         classroomAIMessages: [],
+        aiDrawerOpen: false,
         classroomAIInput: '',
         classroomAILoading: false,
         // 课堂状态
         joined: false, loading: false, isPaused: false, errorMsg: '', form: {username:'', class_code:'', topic:'', role:'student'},
-        currentTopic: '', goals: [], msgs: [], currentRelevance: 0, hint: null,
+        currentTopic: '', goals: [], msgs: [], currentRelevance: null, hint: null,
+        chatHistoryMeetingId: null,
         ws: null, wsHeartbeatTimer: null, recorder: null, audioCtx: null, analyser: null, dataArray: null, volumeLevel: 0, silenceStart: null, isSpeaking: false, speakingStartTime: null, statusText: 'Listening...', recordingStartTime: null,
         localMediaStream: null,
+        mediaMode: 'none',           // camera / screen / none
+        mediaSwitching: false,
         // ===== 声网 Agora SDK (替代 WebRTC Mesh) =====
         agoraAppId: 'd3144900be6843d8a8c14271f1da8cdb',
         agoraClient: null,           // AgoraRTCClient 实例
+        localAgoraUid: null,         // 本地用户实际使用的 ASCII UID
         agoraLocalAudioTrack: null,  // 本地音频轨道
         agoraLocalVideoTrack: null,  // 本地视频轨道
         agoraRemoteUsers: {},        // {uid: {videoTrack, audioTrack}} 远端用户轨道
@@ -171,6 +217,7 @@ new Vue({
         realtimeSubtitle: null, realtimeSubtitleTimer: null, realtimeSubtitleLastAt: 0,
         asrWs: null, audioProcessor: null, audioSource: null,
         asrWsSeq: 0,
+        asrUnavailable: false,
         asrReconnectTimer: null,
         asrDroppedFrames: 0,
         asrHealthTimer: null,
@@ -181,6 +228,7 @@ new Vue({
         browserAsrLastFinal: '',
         browserAsrLastFinalAt: 0,
         showKnowledgeGraph: false, knowledgeGraphData: null, chartInstance: null,
+        knowledgeGraphLoading: false, knowledgeGraphError: '', knowledgeGraphGenerating: false,
         classStartTime: null, timerInterval: null, meetingId: null,
         meetingStatus: null, meetingStartedAt: null, meetingEndedAt: null,
         // 新增: 观点聚类投票
@@ -207,6 +255,30 @@ new Vue({
         emotionTimeline: {},
         memberScores: [], // 成员打分数据
         statsLoading: false,
+        // 教师端 GCA 协作分析看板
+        gcaDashboardVisible: false,
+        gcaDashboardLoading: false,
+        gcaDashboardError: '',
+        gcaDashboardData: null,
+        gcaMeetingId: null,
+        gcaActiveTab: 'overview',
+        gcaSelectedStudentId: '',
+        gcaLastUpdatedAt: '',
+        gcaDashboardStale: false,
+        gcaRequestController: null,
+        gcaDemoMode: GCA_DEMO_MODE,
+        gcaMetricDefinitions: GCA_METRIC_DEFINITIONS,
+        // 学生端：只展示本人指标与匿名课堂数据
+        studentGcaVisible: false,
+        studentGcaLoading: false,
+        studentGcaError: '',
+        studentGcaData: null,
+        studentGcaActiveTab: 'overview',
+        studentOverview: null, studentOverviewLoading: false, studentOverviewError: '',
+        personalBucket: null, personalShowAverage: false, personalAllExpanded: false,
+        studentGcaLastUpdatedAt: '',
+        studentGcaStale: false,
+        studentGcaRequestController: null,
         // 新增: 情绪分析
         showEmotionDetails: false,  // 是否展示情绪详情
         individualEmotions: {},      // 个体情绪数据（学生端只有自己）
@@ -254,11 +326,8 @@ new Vue({
         // 新增: 教师小组监控
         activeGroups: [],
         viewingGroupId: null,  // 正在查看的小组
-        // 新增: 推荐资料
-        recommendedMaterials: [],
-        showMaterialsPanel: false,
         // 教师端专属数据
-        teacherStats: { totalClasses: 0, totalStudents: 0, avgScore: 0, riskGroups: 0 },
+        teacherStats: { totalClasses: 0, totalStudents: 0, avgScore: null, riskGroups: 0 },
         teacherClasses: [],
         // 新增: 教师查看小组报告
         viewingGroupReports: false,
@@ -280,6 +349,10 @@ new Vue({
         tdMemberScores: [],
         tdIndividualEmotions: {},
         tdGroupEmotionTimeline: [],
+        tdGcaData: null,
+        tdGcaLoading: false,
+        tdGcaError: '',
+        tdGcaRequestController: null,
         tdSelectedMember: '',
         tdTimeWindow: 0,
         tdChartInstances: {},
@@ -298,7 +371,7 @@ new Vue({
                 title: '实时课堂',
                 icon: 'fas fa-chalkboard-teacher',
                 gradient: 'linear-gradient(135deg, #3E7C86 0%, #4BA3B0 100%)',
-                detail: '支持多人音视频实时互动，AI自动评分与质量反馈，让每次发言都获得专业指导。教师可实时查看学生参与度和学习状态。'
+                detail: '支持多人音视频实时互动，AI自动评分与质量反馈，让每次发言都获得专业指导。教师可实时查看学生参与度和情绪趋势。'
             },
             vote: {
                 title: '投票讨论',
@@ -325,6 +398,19 @@ new Vue({
                 detail: '课堂结束后自动生成详细的学习分析报告，包括参与度、发言质量、情绪曲线等多维度数据。支持PDF导出和个性化模板定制。'
             }
         }
+    },
+    created() {
+        this.initSessionGuards();
+        this.restoreSession();
+        this._onWindowResize = () => {
+            clearTimeout(this._resizeTimer);
+            this._resizeTimer = setTimeout(() => {
+                this.resizeStatsCharts();
+                this.resizeGcaCharts();
+                this.resizeStudentGcaCharts();
+            }, 120);
+        };
+        window.addEventListener('resize', this._onWindowResize);
     },
     computed: {
         currentQuizQ() {
@@ -375,21 +461,56 @@ new Vue({
             });
             return votedSet.size;
         },
+        hasKnowledgeGraphData() {
+            return !!(this.knowledgeGraphData
+                && Array.isArray(this.knowledgeGraphData.nodes)
+                && this.knowledgeGraphData.nodes.length);
+        },
+        effectiveLocalAgoraUid() {
+            if (!this.currentUser) return '';
+            return String(this.localAgoraUid || this.agoraSafeUid(
+                this.currentUser.student_id || this.currentUser.username || this.currentUser.id
+            ));
+        },
         videoMembers() {
             // 只显示实际加入 Agora 的用户（有视频流的用户）
             const members = [];
+            const localUid = this.effectiveLocalAgoraUid;
             // 添加自己
-            if (this.currentUser && this.currentUser.student_id) {
-                members.push(String(this.currentUser.student_id));
-            }
+            if (localUid) members.push(localUid);
             // 添加远端用户（按 UID 排序保证顺序稳定）
             const remoteUids = Object.keys(this.agoraRemoteUsers || {}).sort();
             remoteUids.forEach(uid => {
-                if (uid && uid !== String(this.currentUser.student_id)) {
+                if (uid && uid !== localUid) {
                     members.push(uid);
                 }
             });
             return members;
+        },
+        // 学生端统计：只看我自己的发言
+        mySpeechMsgs() {
+            const name = this.currentUser && this.currentUser.username;
+            if (!name) return [];
+            return (this.msgs || []).filter((m) =>
+                (m.type === 'new_speech' || m.type === 'new_speech_fast') && m.username === name
+            );
+        },
+        mySpeechCount() {
+            return this.mySpeechMsgs.length;
+        },
+        myAvgQuality() {
+            const scores = this.mySpeechMsgs
+                .map((m) => Number(m.quality_score))
+                .filter((v) => Number.isFinite(v) && v > 0);
+            if (!scores.length) return '—';
+            return Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+        },
+        mySpeechShare() {
+            const all = (this.msgs || []).filter((m) =>
+                m.type === 'new_speech' || m.type === 'new_speech_fast'
+            ).length;
+            if (!all) return '—';
+            return Math.round((this.mySpeechCount / all) * 100) + '%';
         },
         displayMsgs() {
             const list = Array.isArray(this.msgs) ? this.msgs : [];
@@ -502,6 +623,11 @@ new Vue({
             }
             return reports;
         },
+        // 历史记录只展示已结束课堂；进行中/待开始留在课堂管理
+        endedClassHistory() {
+            const history = Array.isArray(this.classHistory) ? this.classHistory : [];
+            return history.filter(h => h.status === 'ended');
+        },
         // 学生首页统计（基于历史课堂）
         studentHomeStats() {
             if (this.studentHomeSummary) {
@@ -532,6 +658,21 @@ new Vue({
     // 只有这里引用过。按项目约定不删除未完成模块。
     // 真正注册了哪几个，由 tests_safe/test_frontend_render.py 从运行时钉住。
     watch: {
+        // 兜底：处于课堂内且 meetingId 就绪就补一次历史发言（loadChatHistory 内部幂等）
+
+        pageState(state) {
+            if (state === 'classroom') {
+                this.classroomPanelCollapsed = true;
+                this.classroomPanelOpened = false;
+                this.classroomGroupPanel = false;
+                this.classroomPlaceholderPanel = null;
+                this.classroomEngagementTab = 0;
+            }
+
+            if (state === 'classroom' && this.meetingId) this.loadChatHistory();
+
+        },
+
         // 声网Agora模式下，远端视频由SDK自动管理，无需手动绑定
         // 监听本地媒体流变化，确保视频元素绑定
         localMediaStream(stream) {
@@ -583,15 +724,507 @@ new Vue({
     },
     methods: {
         // === 课堂统计标签页切换 ===
-        switchToStatsTab() {
-            this.classroomTab = 'stats';
-            // 等待 Vue 完成 DOM 更新（v-show 生效）
-            this.$nextTick(() => {
-                // 再等待一小段时间确保 CSS 过渡完成，容器完全可见
-                setTimeout(() => {
-                    this.loadRealtimeStats();
-                    this.loadEmotionDetails();
-                }, 100);
+        toggleClassroomPanel() {
+            this.aiDrawerOpen = false;
+            this.classroomPlaceholderPanel = null;
+            this.classroomPanelCollapsed = !this.classroomGroupPanel && !this.classroomPanelCollapsed;
+            this.classroomGroupPanel = false;
+            if (this.classroomPanelCollapsed) return;
+            if (!this.classroomPanelOpened) {
+                this.classroomPanelOpened = true;
+                this.classroomTab = 'chat';
+            }
+        },
+        toggleClassroomGroupPanel() {
+            if (!this.isTeacherRole) return;
+            this.classroomPlaceholderPanel = null;
+            this.classroomPanelCollapsed = this.classroomGroupPanel && !this.classroomPanelCollapsed;
+            this.classroomGroupPanel = true;
+            if (!this.classroomPanelCollapsed) {
+                this._hydrateAgentQuestion();
+                this.restoreStudentState();
+            }
+        },
+        toggleClassroomPlaceholderPanel(title) {
+            this.aiDrawerOpen = false;
+            this.classroomPanelCollapsed = true;
+            this.classroomPlaceholderPanel = this.classroomPlaceholderPanel === title ? null : title;
+            // 打开三维投入面板时自动跑一次分析；切换维度页签不重复请求
+            if (this.classroomPlaceholderPanel === '三维投入' && typeof this.loadMultimodalEngagement === 'function') {
+                this.loadMultimodalEngagement(true);
+            }
+        },
+        toggleClassroomAIAssistant() {
+            this.classroomPanelCollapsed = true;
+            this.classroomPlaceholderPanel = null;
+            this.aiDrawerOpen = !this.aiDrawerOpen;
+        },
+        // === 教师端 GCA 协作分析看板 ===
+        async openGcaDashboard(meetingId = null) {
+            const targetMeetingId = meetingId || this.meetingId;
+            if (!this.currentUser || this.currentUser.role !== 'teacher' || !targetMeetingId) return;
+            this.gcaMeetingId = targetMeetingId;
+            this.gcaDashboardVisible = true;
+            this.gcaActiveTab = 'overview';
+            await this.loadGcaDashboard();
+        },
+        closeGcaDashboard() {
+            this.gcaDashboardVisible = false;
+            if (this.gcaRequestController) {
+                this.gcaRequestController.abort();
+                this.gcaRequestController = null;
+            }
+            this.disposeGcaCharts();
+        },
+        async loadGcaDashboard() {
+            if (!this.gcaMeetingId || !this.currentUser || this.currentUser.role !== 'teacher') return;
+            if (this.gcaRequestController) this.gcaRequestController.abort();
+            this.gcaRequestController = new AbortController();
+            this.gcaDashboardLoading = true;
+            this.gcaDashboardError = '';
+            try {
+                const dataUrl = this.gcaDemoMode
+                    ? GCA_DEMO_DATA_URL
+                    : `/api/gca-dashboard/${this.gcaMeetingId}`;
+                const response = await axios.get(dataUrl, {
+                    signal: this.gcaRequestController.signal,
+                    timeout: 120000,
+                });
+                this.gcaDashboardData = response.data;
+                this.gcaLastUpdatedAt = this.gcaDemoMode
+                    ? new Date().toISOString()
+                    : (response.data.generated_at || new Date().toISOString());
+                this.gcaDashboardStale = false;
+                const students = response.data.students || [];
+                if (!students.some(student => String(student.id) === String(this.gcaSelectedStudentId))) {
+                    this.gcaSelectedStudentId = students.length ? String(students[0].id) : '';
+                }
+                this.$nextTick(() => setTimeout(() => this.renderGcaActiveCharts(), 80));
+            } catch (error) {
+                if (error.name === 'AbortError' || error.code === 'ERR_CANCELED') return;
+                const detail = error.response && error.response.data && error.response.data.detail;
+                this.gcaDashboardError = detail || error.message || '协作分析加载失败';
+            } finally {
+                this.gcaDashboardLoading = false;
+                this.gcaRequestController = null;
+            }
+        },
+        refreshGcaDashboard() {
+            return this.loadGcaDashboard();
+        },
+        switchGcaTab(tab) {
+            this.gcaActiveTab = tab;
+            this.$nextTick(() => setTimeout(() => this.renderGcaActiveCharts(), 60));
+        },
+        selectGcaStudent(studentId) {
+            this.gcaSelectedStudentId = String(studentId || '');
+            this.$nextTick(() => this.renderGcaStudentRadar());
+        },
+        focusGcaStudent(studentIds) {
+            const first = Array.isArray(studentIds) && studentIds.length ? studentIds[0] : '';
+            if (!first) return;
+            this.gcaSelectedStudentId = String(first);
+            this.switchGcaTab('individual');
+        },
+        gcaMetricStats(metricKey) {
+            const metrics = (this.gcaDashboardData && this.gcaDashboardData.group_metrics) || {};
+            return metrics[metricKey] || {};
+        },
+        gcaMetricValue(value) {
+            const number = Number(value);
+            return Number.isFinite(number) ? number.toFixed(3) : '—';
+        },
+        gcaStatusText() {
+            const status = this.gcaDashboardData && this.gcaDashboardData.status;
+            const labels = {
+                success: '分析正常',
+                empty_transcript: '暂无学生发言',
+                single_speaker: '目前只有一名学生发言',
+                insufficient_data: '数据不足',
+                invalid_input: '输入数据异常',
+                not_found: '课堂不存在',
+                internal_error: '分析暂时不可用',
+            };
+            return labels[status] || '等待分析';
+        },
+        gcaCanShowMetrics() {
+            const status = this.gcaDashboardData && this.gcaDashboardData.status;
+            return status === 'success' || status === 'single_speaker';
+        },
+        gcaFormattedUpdatedAt() {
+            if (!this.gcaLastUpdatedAt) return '尚未更新';
+            const date = new Date(this.gcaLastUpdatedAt);
+            return Number.isNaN(date.getTime()) ? this.gcaLastUpdatedAt : date.toLocaleTimeString('zh-CN', { hour12: false });
+        },
+        gcaDurationText(seconds) {
+            const total = Math.max(0, Number(seconds) || 0);
+            const minutes = Math.floor(total / 60);
+            const rest = Math.round(total % 60);
+            return minutes ? `${minutes}分${rest}秒` : `${rest}秒`;
+        },
+        gcaSelectedStudent() {
+            const students = (this.gcaDashboardData && this.gcaDashboardData.students) || [];
+            return students.find(student => String(student.id) === String(this.gcaSelectedStudentId)) || null;
+        },
+        gcaSignalClass(level) {
+            return `gca-signal-${level || 'info'}`;
+        },
+        gcaSignalIcon(level) {
+            if (level === 'warning') return 'fas fa-exclamation-triangle';
+            if (level === 'success') return 'fas fa-check-circle';
+            return 'fas fa-info-circle';
+        },
+        gcaWarningCount() {
+            const signals = (this.gcaDashboardData && this.gcaDashboardData.signals) || [];
+            return signals.filter(signal => signal.level === 'warning').length;
+        },
+        gcaHeatStyle(value) {
+            const number = Number(value);
+            if (!Number.isFinite(number)) return {};
+            const intensity = Math.max(0.08, Math.min(0.72, number * 0.64 + 0.08));
+            return { backgroundColor: `rgba(15, 139, 141, ${intensity})`, color: intensity > 0.42 ? '#fff' : '#163238' };
+        },
+        renderGcaActiveCharts() {
+            if (!this.gcaDashboardVisible || !this.gcaCanShowMetrics()) return;
+            if (this.gcaActiveTab === 'overview') this.renderGcaOverviewCharts();
+            if (this.gcaActiveTab === 'individual') this.renderGcaStudentRadar();
+        },
+        renderGcaOverviewCharts() {
+            const data = this.gcaDashboardData || {};
+            const timeline = data.timeline || {};
+            const windows = (timeline.sliding_5min || []).filter(window => window && window.group_metrics);
+            const trendEl = document.getElementById('gcaTrendChart');
+            if (trendEl) {
+                const chart = echarts.getInstanceByDom(trendEl) || echarts.init(trendEl);
+                this.chartInstances.gcaTrendChart = chart;
+                const metrics = [
+                    ['overall_responsivity', '回应同伴', '#0f8b8d'],
+                    ['newness', '新观点贡献', '#d97706'],
+                    ['social_impact', '推动讨论', '#6366f1'],
+                ];
+                chart.setOption({
+                    tooltip: { trigger: 'axis' },
+                    legend: { top: 0, data: metrics.map(item => item[1]) },
+                    grid: { left: 48, right: 22, top: 42, bottom: 42 },
+                    xAxis: {
+                        type: 'category',
+                        name: '课堂时间',
+                        data: windows.map(window => `${Math.round(Number(window.center_second || 0) / 60)}分`),
+                    },
+                    yAxis: { type: 'value', min: 0, name: '指标均值' },
+                    series: metrics.map(([key, name, color]) => ({
+                        name,
+                        type: 'line',
+                        smooth: true,
+                        connectNulls: false,
+                        data: windows.map(window => {
+                            const value = (((window.group_metrics || {})[key] || {}).mean);
+                            return Number.isFinite(Number(value)) ? Number(value) : null;
+                        }),
+                        lineStyle: { color, width: 3 },
+                        itemStyle: { color },
+                        symbolSize: 5,
+                    })),
+                    graphic: windows.length ? [] : [{
+                        type: 'text', left: 'center', top: 'middle',
+                        style: { text: '时间趋势数据仍在积累', fill: '#94a3b8', fontSize: 14 },
+                    }],
+                }, true);
+            }
+
+            const participationEl = document.getElementById('gcaParticipationChart');
+            if (participationEl) {
+                const chart = echarts.getInstanceByDom(participationEl) || echarts.init(participationEl);
+                this.chartInstances.gcaParticipationChart = chart;
+                const students = (data.students || []).slice().sort((a, b) => Number((a.metrics || {}).participation || 0) - Number((b.metrics || {}).participation || 0));
+                chart.setOption({
+                    tooltip: { trigger: 'axis', formatter: params => `${params[0].name}: ${(Number(params[0].value) * 100).toFixed(1)}%` },
+                    grid: { left: 90, right: 35, top: 18, bottom: 30 },
+                    xAxis: { type: 'value', min: 0, axisLabel: { formatter: value => `${Math.round(value * 100)}%` } },
+                    yAxis: { type: 'category', data: students.map(student => student.name), axisLabel: { width: 74, overflow: 'truncate' } },
+                    series: [{
+                        type: 'bar',
+                        data: students.map(student => Number((student.metrics || {}).participation || 0)),
+                        itemStyle: { color: '#0f8b8d', borderRadius: [0, 6, 6, 0] },
+                        label: { show: true, position: 'right', formatter: item => `${(Number(item.value) * 100).toFixed(1)}%` },
+                    }],
+                }, true);
+            }
+        },
+        renderGcaStudentRadar() {
+            const student = this.gcaSelectedStudent();
+            const radarEl = document.getElementById('gcaStudentRadar');
+            if (!radarEl || !student) return;
+            const chart = echarts.getInstanceByDom(radarEl) || echarts.init(radarEl);
+            this.chartInstances.gcaStudentRadar = chart;
+            const studentValues = this.gcaMetricDefinitions.map(metric => Number((student.metrics || {})[metric.key] || 0));
+            const groupValues = this.gcaMetricDefinitions.map(metric => Number((this.gcaMetricStats(metric.key) || {}).mean || 0));
+            const maxValue = Math.max(1, ...studentValues, ...groupValues);
+            chart.setOption({
+                tooltip: { trigger: 'item' },
+                legend: { top: 0, data: [student.name, '课堂均值'] },
+                radar: {
+                    radius: '62%', center: ['50%', '57%'],
+                    indicator: this.gcaMetricDefinitions.map(metric => ({ name: metric.label, max: maxValue })),
+                    splitArea: { areaStyle: { color: ['rgba(15,139,141,.03)', 'rgba(15,139,141,.07)'] } },
+                },
+                series: [{
+                    type: 'radar',
+                    data: [
+                        { value: studentValues, name: student.name, areaStyle: { color: 'rgba(15,139,141,.18)' }, lineStyle: { color: '#0f8b8d' } },
+                        { value: groupValues, name: '课堂均值', areaStyle: { color: 'rgba(217,119,6,.08)' }, lineStyle: { color: '#d97706', type: 'dashed' } },
+                    ],
+                }],
+            }, true);
+        },
+        resizeGcaCharts() {
+            ['gcaTrendChart', 'gcaParticipationChart', 'gcaStudentRadar'].forEach(key => {
+                const chart = this.chartInstances[key];
+                if (chart && !chart.isDisposed()) chart.resize();
+            });
+        },
+        disposeGcaCharts() {
+            ['gcaTrendChart', 'gcaParticipationChart', 'gcaStudentRadar'].forEach(key => {
+                const chart = this.chartInstances[key];
+                if (chart && !chart.isDisposed()) chart.dispose();
+                delete this.chartInstances[key];
+            });
+        },
+        // === 学生端 GCA：本人协作视图 ===
+        async openStudentGca() {
+            if (!this.currentUser || this.currentUser.role !== 'student' || !this.meetingId) return;
+            this.studentGcaVisible = true;
+            this.studentGcaActiveTab = 'overview';
+            this.studentOverview = null;
+            this.personalBucket = null;
+            this.personalAllExpanded = false;
+            this.personalShowAverage = false;
+            this.loadStudentOverview();
+            await this.loadStudentGca();
+        },
+        closeStudentGca() {
+            this.studentGcaVisible = false;
+            if (this.studentGcaRequestController) {
+                this.studentGcaRequestController.abort();
+                this.studentGcaRequestController = null;
+            }
+            this.disposeStudentGcaCharts();
+        },
+        async loadStudentGca() {
+            if (!this.meetingId || !this.currentUser || this.currentUser.role !== 'student') return;
+            if (this.studentGcaRequestController) this.studentGcaRequestController.abort();
+            this.studentGcaRequestController = new AbortController();
+            this.studentGcaLoading = true;
+            this.studentGcaError = '';
+            try {
+                const dataUrl = this.gcaDemoMode
+                    ? STUDENT_GCA_DEMO_DATA_URL
+                    : `/api/gca-student-view/${this.meetingId}`;
+                const response = await axios.get(dataUrl, {
+                    signal: this.studentGcaRequestController.signal,
+                    timeout: 120000,
+                });
+                this.studentGcaData = response.data;
+                this.studentGcaLastUpdatedAt = this.gcaDemoMode
+                    ? new Date().toISOString()
+                    : (response.data.generated_at || new Date().toISOString());
+                this.studentGcaStale = false;
+                this.$nextTick(() => setTimeout(() => this.renderStudentGcaActiveChart(), 80));
+            } catch (error) {
+                if (error.name === 'AbortError' || error.code === 'ERR_CANCELED') return;
+                const detail = error.response && error.response.data && error.response.data.detail;
+                this.studentGcaError = detail || error.message || '我的协作数据加载失败';
+            } finally {
+                this.studentGcaLoading = false;
+                this.studentGcaRequestController = null;
+            }
+        },
+        refreshStudentGca() {
+            this.loadStudentOverview();
+            return this.loadStudentGca();
+        },
+        personalNumber(value) { return value == null ? '暂无数据' : value; },
+        personalSpeeches() {
+            const rows = ((this.studentOverview || {}).speeches || []).filter(s => this.personalBucket === null || s.bucket === this.personalBucket).slice().reverse();
+            return this.personalBucket === null && !this.personalAllExpanded ? rows.slice(0, 1) : rows;
+        },
+        toggleAllPersonalSpeeches() {
+            this.personalAllExpanded = this.personalBucket !== null || !this.personalAllExpanded;
+            this.personalBucket = null;
+        },
+        async loadStudentOverview() {
+            if (this.studentOverviewLoading) return;
+            const meetingId = this.meetingId;
+            this.studentOverviewLoading = true;
+            this.studentOverviewError = '';
+            try {
+                const url = this.gcaDemoMode ? '/static/mock/student-classroom-demo.json' : `/api/student-classroom-overview/${meetingId}`;
+                const response = await axios.get(url);
+                if (!this.studentGcaVisible || this.meetingId !== meetingId) return;
+                if (response.data.status !== 'success') throw new Error('个人课堂数据返回异常');
+                this.studentOverview = response.data;
+            } catch (error) {
+                if (this.studentGcaVisible && this.meetingId === meetingId) this.studentOverviewError = error.response?.data?.detail || error.message;
+            } finally {
+                this.studentOverviewLoading = false;
+                this.$nextTick(() => this.renderPersonalClassroom());
+            }
+        },
+        renderPersonalClassroom() {
+            if (!this.studentGcaVisible || !this.studentOverview) return;
+            const overview = this.studentOverview;
+            const speechEl = document.getElementById('personalSpeechChart');
+            if (speechEl) {
+                const chart = echarts.getInstanceByDom(speechEl) || echarts.init(speechEl);
+                this.chartInstances.personalSpeechChart = chart;
+                chart.setOption({tooltip:{trigger:'axis'},xAxis:{type:'category',data:overview.distribution.map(x=>x.label)},yAxis:{type:'value',minInterval:1,name:'发言条数'},series:[{type:'bar',data:overview.distribution.map(x=>x.count),itemStyle:{color:'#4263eb'}}],graphic:overview.distribution.length?[]:[{type:'text',left:'center',top:'middle',style:{text:'暂无本人发言'}}]},true);
+                chart.off('click');
+                chart.on('click', event => { this.personalBucket = overview.distribution[event.dataIndex].bucket; this.personalAllExpanded = false; });
+            }
+            const emotionEl = document.getElementById('personalEmotionChart');
+            if (emotionEl) {
+                const chart = echarts.getInstanceByDom(emotionEl) || echarts.init(emotionEl);
+                this.chartInstances.personalEmotionChart = chart;
+                const labels=['angry','sad','confused','thinking','neutral','calm','surprised','happy','excited'];
+                const names={angry:'生气',sad:'低落',confused:'困惑',thinking:'思考',neutral:'中性',calm:'平静',surprised:'惊讶',happy:'愉快',excited:'兴奋'};
+                const points = overview.emotions.filter(x=>labels.includes(x.label));
+                chart.setOption({tooltip:{trigger:'item',formatter:p=>`课堂第 ${Math.floor(p.value[0])} 分 ${Math.round((p.value[0]%1)*60)} 秒<br/>识别标签：${names[p.value[1]] || p.value[1]}`},grid:{left:64,right:70,top:24,bottom:48},xAxis:{type:'value',name:'课堂分钟',axisLabel:{formatter:v=>Number(v.toFixed(1))}},yAxis:{type:'category',data:labels,axisLabel:{formatter:v=>names[v]||v}},series:[{type:'scatter',symbolSize:12,data:points.map(x=>[x.second/60,x.label]),itemStyle:{color:'#4263eb'}}],graphic:points.length?[]:[{type:'text',left:'center',top:'middle',style:{text:'暂无可展示的本人情绪记录，请确认摄像头已开启并稍后刷新',fontSize:13,fill:'#718198'}}]},true);
+            }
+        },
+        switchStudentGcaTab(tab) {
+            this.studentGcaActiveTab = tab;
+            this.$nextTick(() => this.renderPersonalClassroom());
+            this.$nextTick(() => setTimeout(() => this.renderStudentGcaActiveChart(), 60));
+        },
+        studentGcaCanShowMetrics() {
+            const data = this.studentGcaData || {};
+            const metrics = (data.student && data.student.metrics) || {};
+            return ['success', 'single_speaker'].includes(data.status) && Object.keys(metrics).length > 0;
+        },
+        studentGcaStatusText() {
+            const ownCount = Number((((this.studentGcaData || {}).summary || {}).own_utterance_count) || 0);
+            const ownMetrics = ((((this.studentGcaData || {}).student || {}).metrics) || {});
+            if (ownCount <= 0 || !Object.keys(ownMetrics).length) return '还没有形成个人协作数据';
+            const status = this.studentGcaData && this.studentGcaData.status;
+            const labels = {
+                success: '个人分析已形成',
+                empty_transcript: '课堂尚无有效发言',
+                single_speaker: '目前只有一名学生发言',
+                insufficient_data: '数据仍在积累',
+                invalid_input: '数据暂时无法分析',
+                not_found: '课堂不存在',
+                internal_error: '分析暂时不可用',
+            };
+            return labels[status] || '等待分析';
+        },
+        studentGcaFormattedUpdatedAt() {
+            if (!this.studentGcaLastUpdatedAt) return '尚未更新';
+            const date = new Date(this.studentGcaLastUpdatedAt);
+            return Number.isNaN(date.getTime())
+                ? this.studentGcaLastUpdatedAt
+                : date.toLocaleTimeString('zh-CN', { hour12: false });
+        },
+        studentGcaMetric(metricKey) {
+            return ((((this.studentGcaData || {}).student || {}).metrics) || {})[metricKey];
+        },
+        studentGcaAverage(metricKey) {
+            return ((this.studentGcaData || {}).class_average || {})[metricKey];
+        },
+        studentGcaHasClassAverage() {
+            return Object.keys(((this.studentGcaData || {}).class_average || {})).length > 0;
+        },
+        studentGcaSuggestionClass(level) {
+            return `student-gca-suggestion-${level || 'info'}`;
+        },
+        studentGcaSuggestionIcon(level) {
+            if (level === 'action') return 'fas fa-compass';
+            if (level === 'success') return 'fas fa-check-circle';
+            return 'fas fa-info-circle';
+        },
+        renderStudentGcaActiveChart() {
+            if (!this.studentGcaVisible || !this.studentGcaCanShowMetrics()) return;
+            if (this.studentGcaActiveTab === 'personal') this.renderStudentGcaRadar();
+            if (this.studentGcaActiveTab === 'classroom') this.renderStudentGcaTrend();
+        },
+        renderStudentGcaRadar() {
+            const element = document.getElementById('studentGcaRadar');
+            if (!element) return;
+            const chart = echarts.getInstanceByDom(element) || echarts.init(element);
+            this.chartInstances.studentGcaRadar = chart;
+            const ownValues = this.gcaMetricDefinitions.map(metric => Number(this.studentGcaMetric(metric.key) || 0));
+            const averageValues = this.gcaMetricDefinitions.map(metric => Number(this.studentGcaAverage(metric.key) || 0));
+            const showAverage = this.personalShowAverage && this.studentGcaHasClassAverage();
+            const seriesData = [
+                { value: ownValues, name: '我的特征', areaStyle: { color: 'rgba(37,99,235,.18)' }, lineStyle: { color: '#2563eb' } },
+            ];
+            if (showAverage) {
+                seriesData.push({
+                    value: averageValues,
+                    name: '课堂匿名均值',
+                    areaStyle: { color: 'rgba(15,139,141,.08)' },
+                    lineStyle: { color: '#0f8b8d', type: 'dashed' },
+                });
+            }
+            chart.setOption({
+                tooltip: { trigger: 'item' },
+                legend: { top: 0, data: showAverage ? ['我的特征', '课堂匿名均值'] : ['我的特征'] },
+                radar: {
+                    radius: '62%', center: ['50%', '57%'],
+                    indicator: this.gcaMetricDefinitions.map(metric => ({ name: metric.label, max: 1 })),
+                    splitArea: { areaStyle: { color: ['rgba(37,99,235,.03)', 'rgba(37,99,235,.07)'] } },
+                },
+                series: [{
+                    type: 'radar',
+                    data: seriesData,
+                }],
+            }, true);
+        },
+        renderStudentGcaTrend() {
+            const element = document.getElementById('studentGcaTrend');
+            if (!element) return;
+            const chart = echarts.getInstanceByDom(element) || echarts.init(element);
+            this.chartInstances.studentGcaTrend = chart;
+            const windows = ((((this.studentGcaData || {}).timeline || {}).sliding_5min) || [])
+                .filter(window => window && window.group_metrics);
+            const metrics = [
+                ['overall_responsivity', '回应同伴', '#0f8b8d'],
+                ['newness', '新观点贡献', '#d97706'],
+                ['social_impact', '推动讨论', '#6366f1'],
+            ];
+            chart.setOption({
+                tooltip: { trigger: 'axis' },
+                legend: { top: 0, data: metrics.map(item => item[1]) },
+                grid: { left: 48, right: 22, top: 42, bottom: 42 },
+                xAxis: {
+                    type: 'category', name: '课堂时间',
+                    data: windows.map(window => `${Math.round(Number(window.center_second || 0) / 60)}分`),
+                },
+                yAxis: { type: 'value', min: 0, max: 1, name: '匿名均值' },
+                series: metrics.map(([key, name, color]) => ({
+                    name, type: 'line', smooth: true,
+                    data: windows.map(window => {
+                        const value = (((window.group_metrics || {})[key] || {}).mean);
+                        return Number.isFinite(Number(value)) ? Number(value) : null;
+                    }),
+                    lineStyle: { color, width: 3 }, itemStyle: { color }, symbolSize: 5,
+                })),
+                graphic: windows.length ? [] : [{
+                    type: 'text', left: 'center', top: 'middle',
+                    style: { text: '匿名课堂趋势仍在积累', fill: '#94a3b8', fontSize: 14 },
+                }],
+            }, true);
+        },
+        resizeStudentGcaCharts() {
+            ['studentGcaRadar', 'studentGcaTrend', 'personalSpeechChart', 'personalEmotionChart'].forEach(key => {
+                const chart = this.chartInstances[key];
+                if (chart && !chart.isDisposed()) chart.resize();
+            });
+        },
+        disposeStudentGcaCharts() {
+            ['studentGcaRadar', 'studentGcaTrend', 'personalSpeechChart', 'personalEmotionChart'].forEach(key => {
+                const chart = this.chartInstances[key];
+                if (chart && !chart.isDisposed()) chart.dispose();
+                delete this.chartInstances[key];
             });
         },
         // === 通用弹窗方法 ===
@@ -630,14 +1263,14 @@ new Vue({
             }, duration);
             return true;
         },
-        showTopicSuggestionNotice(text, reason = '') {
+        showTopicSuggestionNotice(text, reason = '', hintId = null) {
             const clean = String(text || '').trim();
             if (!clean) return false;
             if (this.shouldThrottleClassroomNotice(clean, this.lastTopicSuggestionAt, this.lastTopicSuggestionText, this.topicSuggestionCooldownMs)) {
                 console.log('⏳ 话题建议冷却中，已静默:', clean);
                 return false;
             }
-            this.topicSuggestion = { show: true, text: clean, reason };
+            this.topicSuggestion = { show: true, text: clean, reason, hintId };
             this.lastTopicSuggestionAt = Date.now();
             this.lastTopicSuggestionText = clean;
             if (this.topicSuggestionTimer) clearTimeout(this.topicSuggestionTimer);
@@ -647,9 +1280,23 @@ new Vue({
             }, 10000);
             return true;
         },
-        showConfirm(message, title = '确认操作') {
+        async respondHint(value) {
+            const hintId = this.topicSuggestion && this.topicSuggestion.hintId;
+            this.topicSuggestion.show = false;
+            if (!hintId) return;
+            try {
+                await axios.post(`/api/hint-logs/${hintId}/response`, { response: value });
+                this.showClassroomHint('已记录你的反馈', 4000, { force: true });
+            } catch (error) {
+                console.warn('提示回应记录失败', error);
+            }
+        },
+        showConfirm(message, title = '确认操作', confirmText = '确定', cancelText = '取消') {
             return new Promise(resolve => {
-                this.globalModal = { show: true, type: 'confirm', icon: 'warning', title, message, _resolve: resolve };
+                this.globalModal = {
+                    show: true, type: 'confirm', icon: 'warning', title, message,
+                    confirmText, cancelText, _resolve: resolve
+                };
             });
         },
         resolveModal(value) {
@@ -894,9 +1541,17 @@ new Vue({
         
         // ===下面是原有方法===
         // 切换到注册页
-        showRegister() { this.pageState = 'register'; },
+        showRegister() {
+            this.loginForm = { student_id: '', password: '' };
+            this.registerForm = { student_id: '', username: '', password: '', confirmPassword: '', role: 'student' };
+            this.pageState = 'register';
+        },
         // 切换到登录页
-        showLogin() { this.pageState = 'login'; },
+        showLogin() {
+            this.loginForm = { student_id: '', password: '' };
+            this.registerForm = { student_id: '', username: '', password: '', confirmPassword: '', role: 'student' };
+            this.pageState = 'login';
+        },
         // 用户登录
         async login() {
             if(!this.loginForm.student_id || !this.loginForm.password) return this.showAlert('请填写完整信息', 'warning', '提示');
@@ -905,9 +1560,16 @@ new Vue({
                 let d = new FormData();
                 d.append('student_id', this.loginForm.student_id);
                 d.append('password', this.loginForm.password);
+                d.append('device_id', this.deviceId || '');
                 let res = await axios.post('/api/login', d);
                 if(res.data.status === 'error') { this.showAlert(res.data.message, 'error', '提示'); this.loading = false; return; }
                 this.currentUser = res.data.user;
+                this.claimSession(this.currentUser);
+                this.sessionToken = res.data.session_token || null;
+                this.applySessionToken();
+                this.startSessionHeartbeat();
+                this.loginForm = { student_id: '', password: '' };
+                this.closeClassModal();
                 this.studentHomeSummary = null;
                 this.classHistory = [];
                 this.myReports = [];
@@ -917,27 +1579,17 @@ new Vue({
                 this.studentReportsLoaded = false;
                 this.pageState = 'lobby';
                 this.loading = false;
-                this.hydrateLobbyCache();
-                // 检查声纹状态
-                this.loadVoiceprintStatus();
-                if (this.currentUser.role === 'student') {
-                    this.loadStudentHomeStats().catch(e => console.warn('加载首页统计失败:', e));
-                    this.ensureClassHistory().catch(e => console.warn('加载历史失败:', e));
-                    this.ensureMyReports().catch(e => console.warn('加载报告失败:', e));
-                }
-                if (this.currentUser.role === 'teacher') {
-                    this.loadActiveGroups();
-                    this.loadTeacherStats();
-                    this.loadTeacherClasses();
-                    this.ensureAllStudentReports();
-                    this.loadTeacherTemplates();  // 加载模板
-                }
+                this.persistSession();
+                this.loadLobbyData();
             } catch(e) { this.showAlert('登录失败: ' + (e.response?.data?.message || e.message), 'error', '错误'); this.loading = false; }
         },
         // 用户注册
         async register() {
             if(!this.registerForm.student_id || !this.registerForm.username || !this.registerForm.password) {
                 return this.showAlert('请填写完整信息', 'warning', '提示');
+            }
+            if (!/^\d+$/.test(this.registerForm.student_id)) {
+                return this.showAlert('学号/工号只能包含数字', 'warning', '提示');
             }
             // 密码强度校验：至少10位，包含大写、小写字母和数字
             const pwd = this.registerForm.password;
@@ -966,12 +1618,30 @@ new Vue({
                 let res = await axios.post('/api/register', d);
                 if(res.data.status === 'error') { this.showAlert(res.data.message, 'error', '提示'); this.loading = false; return; }
                 this.showAlert('注册成功，请登录', 'success', '注册成功');
+                this.registerForm = { student_id: '', username: '', password: '', confirmPassword: '', role: 'student' };
+                this.loginForm = { student_id: '', password: '' };
                 this.pageState = 'login';
                 this.loading = false;
             } catch(e) { this.showAlert('注册失败: ' + (e.response?.data?.message || e.message), 'error', '错误'); this.loading = false; }
         },
         // 退出登录
+        resetAITutorState() {
+            this.aiMessages = [];
+            this.aiInput = '';
+            this.aiLoading = false;
+            this.aiDrawerOpen = false;
+            this.showAITutor = false;
+        },
         logout() {
+            this.resetAITutorState();
+            if (this.pageState === 'classroom') this._cleanupClassroom();
+            this.stopSessionHeartbeat();
+            this.revokeServerSession();
+            this.sessionToken = null;
+            this.applySessionToken();
+            this.clearPersistedSession();
+            this.releaseClassroomLock();
+            this.releaseSession();
             this.cleanupVoiceprintRecorder();
             this.resetVoiceprintSample();
             this.voiceprintStatus = 'idle';
@@ -985,9 +1655,374 @@ new Vue({
             this.studentReportsLoaded = false;
             this.pageState = 'login';
             this.activeTab = 'home';
+            this.loginForm = { student_id: '', password: '' };
+            this.registerForm = { student_id: '', username: '', password: '', confirmPassword: '', role: 'student' };
+            this.closeClassModal();
+            this.sessionInvalidated = false;
             this.stopBrowserSpeechRecognition();
             if(this.ws) this.ws.close();
             if(this.recorder) this.recorder.stop();
+        },
+        // ===== 跨标签页会话锁 =====
+        initSessionGuards() {
+            this.sessionId = this.newSessionId();
+            this.tabId = this.newSessionId();
+            try {
+                let deviceId = localStorage.getItem('smartclass:device-id');
+                if (!deviceId) {
+                    deviceId = this.newSessionId();
+                    localStorage.setItem('smartclass:device-id', deviceId);
+                }
+                this.deviceId = deviceId;
+            } catch (e) {
+                this.deviceId = this.newSessionId();
+            }
+            if (window.BroadcastChannel) {
+                try {
+                    this.sessionChannel = new BroadcastChannel('smartclass-session');
+                    this.sessionChannel.onmessage = (event) => this.handleSessionEvent(event.data);
+                } catch (e) {
+                    console.warn('BroadcastChannel 不可用，降级 storage 事件:', e);
+                }
+            }
+            window.addEventListener('storage', this.handleStorageEvent);
+            window.addEventListener('pagehide', this.handlePageHide);
+        },
+        handlePageHide() {
+            // 刷新/关闭页面只释放课堂锁；登录会话保留，刷新后由 sessionStorage 恢复
+            if (this.meetingId) this.releaseServerClassroom(this.meetingId);
+        },
+        applySessionToken() {
+            if (this.sessionToken) {
+                axios.defaults.headers.common['Authorization'] = `Bearer ${this.sessionToken}`;
+            } else {
+                delete axios.defaults.headers.common['Authorization'];
+            }
+        },
+        startSessionHeartbeat() {
+            this.stopSessionHeartbeat();
+            if (!this.sessionToken) return;
+            this.sessionHeartbeatTimer = setInterval(async () => {
+                if (!this.sessionToken) return;
+                try {
+                    const res = await axios.get('/api/session/validate');
+                    if (!res.data || res.data.status !== 'success') {
+                        this.invalidateSession('登录已在其他设备失效，请重新登录');
+                    }
+                } catch (e) {
+                    if (e.response && [401, 403].includes(e.response.status)) {
+                        this.invalidateSession('登录已在其他设备失效，请重新登录');
+                    }
+                }
+            }, 15000);
+        },
+        stopSessionHeartbeat() {
+            if (this.sessionHeartbeatTimer) {
+                clearInterval(this.sessionHeartbeatTimer);
+                this.sessionHeartbeatTimer = null;
+            }
+        },
+        revokeServerSession() {
+            const token = this.sessionToken;
+            if (!token) return;
+            fetch('/api/logout', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` },
+                keepalive: true
+            }).catch(() => {});
+        },
+        async claimServerClassroom(meetingId) {
+            if (!this.sessionToken) {
+                this.showAlert('登录状态无效，请重新登录', 'error', '无法进入课堂');
+                return false;
+            }
+            try {
+                await axios.post(
+                    '/api/classroom/enter',
+                    { meeting_id: Number(meetingId) },
+                    { headers: { 'Content-Type': 'application/json' } }
+                );
+                return true;
+            } catch (e) {
+                const status = e.response && e.response.status;
+                const message = (e.response && e.response.data && e.response.data.detail)
+                    || '无法进入课堂';
+                if (status === 401) {
+                    this.invalidateSession('登录已失效，请重新登录');
+                } else {
+                    this.showAlert(message, 'warning', '无法进入课堂');
+                }
+                return false;
+            }
+        },
+        releaseServerClassroom(meetingId) {
+            const token = this.sessionToken;
+            if (!token || !meetingId) return;
+            fetch('/api/classroom/leave', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ meeting_id: Number(meetingId) }),
+                keepalive: true
+            }).catch(() => {});
+        },
+        newSessionId() {
+            if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+            return 'sess-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+        },
+        readActiveSession() {
+            try {
+                return JSON.parse(localStorage.getItem('smartclass:session') || 'null');
+            } catch (e) {
+                return null;
+            }
+        },
+        persistSession() {
+            if (!this.sessionToken || !this.currentUser) return;
+            try {
+                sessionStorage.setItem(SESSION_TOKEN_KEY, this.sessionToken);
+                sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(this.currentUser));
+            } catch (e) {
+                console.warn('写入登录态失败:', e);
+            }
+        },
+        readStoredSession() {
+            try {
+                const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+                const raw = sessionStorage.getItem(SESSION_USER_KEY);
+                if (!token || !raw) return null;
+                return { token, user: JSON.parse(raw) };
+            } catch (e) {
+                return null;
+            }
+        },
+        clearPersistedSession() {
+            try {
+                sessionStorage.removeItem(SESSION_TOKEN_KEY);
+                sessionStorage.removeItem(SESSION_USER_KEY);
+            } catch (e) {}
+        },
+        async restoreSession() {
+            const stored = this.readStoredSession();
+            if (!stored) return false;
+            this.sessionToken = stored.token;
+            this.applySessionToken();
+            try {
+                const res = await axios.get('/api/session/validate');
+                if (!res.data || res.data.status !== 'success') {
+                    throw new Error('会话已失效');
+                }
+                // 用户在恢复期间已开始登录/注册，不要强行拉回大厅
+                if (this.pageState !== 'landing') {
+                    this.clearPersistedSession();
+                    this.sessionToken = null;
+                    this.applySessionToken();
+                    return false;
+                }
+                this.currentUser = res.data.user;
+                this.claimSession(this.currentUser);
+                this.startSessionHeartbeat();
+                this.pageState = 'lobby';
+                this.persistSession();
+                this.loadLobbyData();
+                return true;
+            } catch (e) {
+                this.clearPersistedSession();
+                this.sessionToken = null;
+                this.currentUser = null;
+                this.applySessionToken();
+                return false;
+            }
+        },
+        loadLobbyData() {
+            if (!this.currentUser) return;
+            this.hydrateLobbyCache();
+            this.loadVoiceprintStatus();
+            if (this.currentUser.role === 'student') {
+                this.loadStudentHomeStats().catch(e => console.warn('加载首页统计失败:', e));
+                this.ensureClassHistory().catch(e => console.warn('加载历史失败:', e));
+                this.ensureMyReports().catch(e => console.warn('加载报告失败:', e));
+            }
+            if (this.currentUser.role === 'teacher') {
+                this.loadActiveGroups();
+                this.loadTeacherStats();
+                this.loadTeacherClasses();
+                this.ensureAllStudentReports();
+                this.loadTeacherTemplates();
+            }
+        },
+        claimSession(user) {
+            const active = this.readActiveSession();
+            if (active && String(active.userId) === String(user.id)) {
+                // 同一账号允许多标签；只有切换账号才让旧标签退出
+                this.sessionId = active.sessionId;
+                this.sessionClaimedAt = active.ts || Date.now();
+                const reused = { ...active, ts: Date.now() };
+                try {
+                    localStorage.setItem('smartclass:session', JSON.stringify(reused));
+                } catch (e) {}
+                this.sessionClaimedAt = reused.ts;
+                this.sessionInvalidated = false;
+                this.broadcastSession({ type: 'session-claimed', ...reused });
+                return;
+            }
+            this.sessionId = this.newSessionId();
+            this.sessionClaimedAt = Date.now();
+            const payload = {
+                sessionId: this.sessionId,
+                userId: user.id,
+                username: user.username,
+                ts: this.sessionClaimedAt
+            };
+            try {
+                localStorage.setItem('smartclass:session', JSON.stringify(payload));
+            } catch (e) {
+                console.warn('写入会话锁失败:', e);
+            }
+            this.sessionInvalidated = false;
+            this.broadcastSession({ type: 'session-claimed', ...payload });
+        },
+        broadcastSession(message) {
+            if (!this.sessionChannel) return;
+            try {
+                this.sessionChannel.postMessage(message);
+            } catch (e) {
+                console.warn('广播会话事件失败:', e);
+            }
+        },
+        handleSessionEvent(message) {
+            if (!message || !this.currentUser || this.sessionInvalidated) return;
+            if (message.type === 'session-claimed' && message.sessionId !== this.sessionId) {
+                if (message.ts && this.sessionClaimedAt && message.ts < this.sessionClaimedAt) return;
+                this.invalidateSession('该账号已在另一个窗口登录，本窗口已退出');
+            }
+        },
+        handleStorageEvent(event) {
+            if (event.key !== 'smartclass:session' || !this.currentUser || this.sessionInvalidated) return;
+            let active = null;
+            try {
+                active = JSON.parse(event.newValue || 'null');
+            } catch (e) {
+                return;
+            }
+            if (active && active.sessionId !== this.sessionId) {
+                if (active.ts && this.sessionClaimedAt && active.ts < this.sessionClaimedAt) return;
+                this.invalidateSession('该账号已在另一个窗口登录，本窗口已退出');
+            }
+        },
+        invalidateSession(message) {
+            if (this.sessionInvalidated) return;
+            this.sessionInvalidated = true;
+            // 先切页再清 currentUser；大厅模板会直接读 currentUser.role，
+            // 反过来会在某些渲染时机里读到 null。
+            const wasClassroom = this.pageState === 'classroom';
+            this.pageState = 'login';
+            this.stopSessionHeartbeat();
+            this.sessionToken = null;
+            this.applySessionToken();
+            this.clearPersistedSession();
+            this.releaseClassroomLock();
+            if (wasClassroom) {
+                this._cleanupClassroom();
+            }
+            this.currentUser = null;
+            this.resetAITutorState();
+            this.loginForm = { student_id: '', password: '' };
+            this.registerForm = { student_id: '', username: '', password: '', confirmPassword: '', role: 'student' };
+            this.closeClassModal();
+            this.showAlert(message, 'warning', '登录状态已失效');
+        },
+        releaseSession() {
+            if (this.sessionInvalidated) return;
+            const active = this.readActiveSession();
+            if (active && active.sessionId === this.sessionId) {
+                try {
+                    localStorage.removeItem('smartclass:session');
+                } catch (e) {}
+                this.broadcastSession({ type: 'session-released', sessionId: this.sessionId });
+            }
+        },
+        // ===== 课堂单标签页锁 =====
+        async acquireClassroomLock(meetingId) {
+            const id = Number(meetingId);
+            if (this.classroomLockMeetingId === id && this.classroomLockRelease) return true;
+            this.releaseClassroomLock();
+            const key = 'smartclass:classroom:' + id;
+
+            if (navigator.locks && navigator.locks.request) {
+                try {
+                    let release;
+                    const held = new Promise((resolve) => { release = resolve; });
+                    const acquired = await new Promise((resolve) => {
+                        navigator.locks.request(key, { ifAvailable: true }, (lock) => {
+                            if (!lock) {
+                                resolve(false);
+                                return;
+                            }
+                            this.classroomLockRelease = release;
+                            this.classroomLockMeetingId = id;
+                            resolve(true);
+                            return held;
+                        }).catch(() => resolve(false));
+                    });
+                    if (!acquired) {
+                        this.classroomLockRelease = null;
+                        this.classroomLockMeetingId = null;
+                    }
+                    return acquired;
+                } catch (e) {
+                    console.warn('Web Locks 不可用，降级 localStorage:', e);
+                }
+            }
+
+            try {
+                const raw = localStorage.getItem(key);
+                if (raw) {
+                    const data = JSON.parse(raw);
+                    if (data.tabId !== this.tabId && Date.now() - (data.ts || 0) < 15000) {
+                        return false;
+                    }
+                }
+                localStorage.setItem(key, JSON.stringify({ tabId: this.tabId, ts: Date.now() }));
+                this.classroomLockFallbackKey = key;
+                this.classroomLockMeetingId = id;
+                this.classroomLockHeartbeat = setInterval(() => {
+                    if (!this.classroomLockFallbackKey) return;
+                    try {
+                        localStorage.setItem(this.classroomLockFallbackKey, JSON.stringify({
+                            tabId: this.tabId,
+                            ts: Date.now()
+                        }));
+                    } catch (e) {}
+                }, 5000);
+                return true;
+            } catch (e) {
+                console.warn('课堂锁获取失败:', e);
+                return false;
+            }
+        },
+        releaseClassroomLock() {
+            if (this.classroomLockRelease) {
+                const release = this.classroomLockRelease;
+                this.classroomLockRelease = null;
+                try { release(); } catch (e) {}
+            }
+            if (this.classroomLockHeartbeat) {
+                clearInterval(this.classroomLockHeartbeat);
+                this.classroomLockHeartbeat = null;
+            }
+            if (this.classroomLockFallbackKey) {
+                try {
+                    const raw = localStorage.getItem(this.classroomLockFallbackKey);
+                    if (raw && JSON.parse(raw).tabId === this.tabId) {
+                        localStorage.removeItem(this.classroomLockFallbackKey);
+                    }
+                } catch (e) {}
+                this.classroomLockFallbackKey = null;
+            }
+            this.classroomLockMeetingId = null;
         },
         // 处理文件上传
         handleFileUpload(event) {
@@ -1045,10 +2080,25 @@ new Vue({
                 console.error('加载课堂历史对话失败:', e);
             }
         },
+        // 关闭课堂弹窗并清掉上一轮输入
+        closeClassModal() {
+            this.showClassModal = false;
+            this.classForm = { class_code: '', topic: '', materialUrl: '', templateId: '' };
+            this.classFormErrors = { class_code: '', topic: '' };
+            this.uploadedFile = null;
+            if (this.$refs.fileInput) this.$refs.fileInput.value = '';
+        },
         // 进入/创建课堂
         async enterClass() {
-            if(!this.classForm.class_code) return this.showAlert('请输入课堂号', 'warning', '提示');
-            if(this.currentUser.role === 'teacher' && !this.classForm.topic) return this.showAlert('教师创建课堂需要填写主题', 'warning', '提示');
+            this.classFormErrors = { class_code: '', topic: '' };
+            if(!this.classForm.class_code) {
+                this.classFormErrors.class_code = '请输入课堂号';
+                return;
+            }
+            if(this.currentUser.role === 'teacher' && !this.classForm.topic) {
+                this.classFormErrors.topic = '教师创建课堂需要填写主题';
+                return;
+            }
             this.loading = true;
             let d = new FormData();
             d.append('username', this.currentUser.username);
@@ -1097,16 +2147,37 @@ new Vue({
                     if (this.currentUser.role === 'teacher') this.loadTeacherClasses();
                     return;
                 }
-                this.joined = true; 
+                if (!(await this.claimServerClassroom(res.data.meeting_id))) {
+                    this.meetingId = null;
+                    this.joined = false;
+                    this.loading = false;
+                    this.showClassModal = false;
+                    return;
+                }
+                if (!(await this.acquireClassroomLock(res.data.meeting_id))) {
+                    this.releaseServerClassroom(res.data.meeting_id);
+                    this.meetingId = null;
+                    this.joined = false;
+                    this.loading = false;
+                    this.showClassModal = false;
+                    this.showAlert('该课堂已在另一个窗口打开，请先关闭原窗口', 'warning', '无法进入课堂');
+                    return;
+                }
+                this.joined = true;
                 this.pageState = 'classroom';
                 this.showClassModal = false;
                 this.classStartTime = this.meetingStartedAt ? new Date(this.meetingStartedAt).getTime() : Date.now();
                 this.startTimer();
-                this.startSilenceChecks();
                 this.loading = false;
                 // 清空表单
                 this.classForm = { class_code: '', topic: '', materialUrl: '', templateId: '' };
                 this.uploadedFile = null;
+                // 学生用课堂码进课堂时也要把已落库的发言补进「对话」，否则右栏是空的
+
+                // 补齐课堂数据：目标 / 知识图谱 / 统计图表 / 对话历史；缺了统计页会整块空白
+
+                this.loadClassroomData(this.meetingId);
+
                 this.$nextTick(async () => {
                     // 优先实时弹幕/ASR：先建立实时连接
                     // 对话栏仅显示本次进入课堂后的会话消息，不再加载往期课堂历史
@@ -1123,15 +2194,17 @@ new Vue({
             } catch(e) { this.showAlert('进入课堂失败', 'error', '错误'); this.loading = false; }
         },
         // 可靠绑定本地视频流（使用 getElementById 避免 Vue ref 在 v-for 内的数组问题）
-        _bindLocalVideo() {
+        _bindLocalVideo(force = false) {
             if (!this.localMediaStream) return;
             const tryBind = (attempt) => {
                 const videoEl = document.getElementById('localVideo');
                 if (videoEl) {
-                    if (videoEl.srcObject !== this.localMediaStream) {
+                    if (force || videoEl.srcObject !== this.localMediaStream) {
                         videoEl.srcObject = this.localMediaStream;
                         console.log('✅ 本地视频已绑定 (attempt ' + attempt + ')');
                     }
+                    const playResult = videoEl.play();
+                    if (playResult && playResult.catch) playResult.catch(() => {});
                 } else if (attempt < 20) {
                     setTimeout(() => tryBind(attempt + 1), 300);
                 } else {
@@ -1150,12 +2223,14 @@ new Vue({
             try {
             // 教师:选择摄像头或屏幕共享
             let stream;
+            let screenSharing = false;
             if (this.currentUser.role === 'teacher') {
-                const choice = await this.showConfirm('点击”确定”共享屏幕，”取消”使用摄像头', '选择媒体方式');
+                const choice = await this.showConfirm('请选择进入课堂的媒体方式', '选择媒体方式', '共享屏幕', '使用摄像头');
                 if (choice) {
                     // 屏幕共享
                     try {
                         stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
+                        screenSharing = true;
                         this.statusText = 'Screen Sharing...';
                     } catch(e) {
                         console.warn('屏幕共享取消或失败，使用摄像头:', e);
@@ -1167,45 +2242,32 @@ new Vue({
             } else {
                 stream = await navigator.mediaDevices.getUserMedia({video:true, audio:true});
             }
-            
+
+            // 屏幕共享的系统音频不能替代人声；始终补一路麦克风用于 ASR/录音
+            if (screenSharing || !stream.getAudioTracks().length) {
+                try {
+                    const micStream = await navigator.mediaDevices.getUserMedia({audio: true});
+                    if (screenSharing) {
+                        stream.getAudioTracks().forEach(track => {
+                            stream.removeTrack(track);
+                            track.stop();
+                        });
+                    }
+                    micStream.getAudioTracks().forEach(track => stream.addTrack(track));
+                    console.log('🎤 已接入麦克风音轨');
+                } catch (micErr) {
+                    console.warn('⚠️ 未获取到麦克风音轨:', micErr);
+                    this.showClassroomHint('⚠️ 麦克风未授权，语音识别与录音将不可用', 8000, { force: true });
+                }
+            }
             this.localMediaStream = stream;
+            this.mediaMode = screenSharing ? 'screen' : (stream.getVideoTracks().length ? 'camera' : 'none');
+            this._watchVideoTrack(stream.getVideoTracks()[0]);
             // 使用 getElementById 绑定（更可靠）
             this._bindLocalVideo();
             // 启动本地麦克风活跃检测
             this.startLocalAudioAnalysis();
-            // 降低视频帧率录制，减少CPU开销（5fps足够做表情识别）
-            const lowFpsStream = new MediaStream([
-                ...stream.getAudioTracks(),
-                ...stream.getVideoTracks()
-            ]);
-            this.recorder = new MediaRecorder(lowFpsStream, {
-                mimeType: 'video/webm',
-                videoBitsPerSecond: 500000
-            });
-            this.recorder.ondataavailable = e => {
-                console.log('🎤 ondataavailable 触发:', {
-                    size: e.data.size,
-                    isPaused: this.isPaused,
-                    wsExists: !!this.ws,
-                    wsState: this.ws?.readyState
-                });
-
-                if(this.isPaused) {
-                    console.warn('⏸️ 当前已暂停，忽略录音片段');
-                    return;
-                }
-                if(e.data.size > 0 && this.ws && this.ws.readyState==1) {
-                    this.ws.send(e.data);
-                    console.log("📤 发送切片:", e.data.size);
-                } else {
-                    console.warn('⚠️ 音频数据未发送:', {
-                        isPaused: this.isPaused,
-                        dataSize: e.data.size,
-                        wsExists: !!this.ws,
-                        wsState: this.ws?.readyState
-                    });
-                }
-            };
+            if (stream.getAudioTracks().length) {
             this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
             let source = this.audioCtx.createMediaStreamSource(stream); this.analyser = this.audioCtx.createAnalyser(); this.analyser.fftSize = 512; source.connect(this.analyser); this.dataArray = new Uint8Array(this.analyser.frequencyBinCount);
 
@@ -1220,7 +2282,7 @@ new Vue({
                 this.audioProcessor.connect(this.audioCtx.destination);
 
                 this.audioProcessor.port.onmessage = (e) => {
-                    if (this.isPaused) return;
+                    if (this.isPaused || this.asrUnavailable) return;
                     if (this.asrWs && this.asrWs.readyState === WebSocket.OPEN) {
                         const MAX_BUFFERED_BYTES = 256 * 1024;
                         if ((this.asrWs.bufferedAmount || 0) > MAX_BUFFERED_BYTES) {
@@ -1242,7 +2304,7 @@ new Vue({
                 this.audioSource.connect(this.audioProcessor);
                 this.audioProcessor.connect(this.audioCtx.destination);
                 this.audioProcessor.onaudioprocess = (e) => {
-                    if (this.isPaused) return;
+                    if (this.isPaused || this.asrUnavailable) return;
                     const inputData = e.inputBuffer.getChannelData(0);
                     const sampleRate = this.audioCtx.sampleRate;
                     const targetRate = 16000;
@@ -1268,11 +2330,203 @@ new Vue({
                     }
                 };
             }
+            } else {
+                console.warn('⚠️ 无音轨，跳过音频分析与 ASR 采集');
+            }
             // --- 结束新增 ---
 
-            this.recorder.start(); this.recordingStartTime = Date.now(); this.detectVolume();
+            this._startRecorder(stream); this.detectVolume();
+            } catch (e) {
+                const name = (e && e.name) || '';
+                let message = '无法开启摄像头/麦克风';
+                if (name === 'NotAllowedError') {
+                    message = '摄像头/麦克风权限被拒绝。请在浏览器地址栏允许权限后重试。';
+                } else if (name === 'NotFoundError') {
+                    message = '没有找到摄像头或麦克风，请检查设备连接。';
+                } else if (name === 'NotReadableError') {
+                    message = '摄像头/麦克风被其他程序占用，请关闭占用程序后重试。';
+                } else if (name === 'OverconstrainedError') {
+                    message = '当前摄像头/麦克风不满足请求参数，请更换设备。';
+                } else if (e && e.message) {
+                    message += '：' + e.message;
+                }
+                console.warn('⚠️ 开启音视频失败:', e);
+                // 失败发生在拿到流之后时，必须释放设备，否则摄像头/麦克风会一直被占用
+                if (this.localMediaStream) {
+                    this.localMediaStream.getTracks().forEach(t => t.stop());
+                    this.localMediaStream = null;
+                }
+                if (this.recorder && this.recorder.state !== 'inactive') {
+                    try { this.recorder.stop(); } catch (err) {}
+                    this.recorder = null;
+                }
+                if (this.audioCtx) {
+                    try { this.audioCtx.close(); } catch (err) {}
+                    this.audioCtx = null;
+                }
+                this.mediaMode = 'none';
+                this.showAlert(message, 'error', '无法开启音视频');
             } finally {
                 this._startingMedia = false;
+            }
+        },
+        _startRecorder(stream) {
+            if (this.recorder && this.recorder.state !== 'inactive') {
+                try { this.recorder.stop(); } catch (e) {}
+            }
+            this.recorder = null;
+            if (!stream) return;
+            const tracks = [...stream.getAudioTracks(), ...stream.getVideoTracks()];
+            if (!tracks.length) return;
+            try {
+                this.recorder = new MediaRecorder(new MediaStream(tracks), {
+                    mimeType: 'video/webm',
+                    videoBitsPerSecond: 500000
+                });
+                this.recorder.ondataavailable = e => {
+                    console.log('🎤 ondataavailable 触发:', {
+                        size: e.data.size,
+                        isPaused: this.isPaused,
+                        wsExists: !!this.ws,
+                        wsState: this.ws?.readyState
+                    });
+
+                    if(this.isPaused) {
+                        console.warn('⏸️ 当前已暂停，忽略录音片段');
+                        return;
+                    }
+                    if(e.data.size > 0 && this.ws && this.ws.readyState==1) {
+                        this.ws.send(e.data);
+                        console.log("📤 发送切片:", e.data.size);
+                    } else {
+                        console.warn('⚠️ 音频数据未发送:', {
+                            isPaused: this.isPaused,
+                            dataSize: e.data.size,
+                            wsExists: !!this.ws,
+                            wsState: this.ws?.readyState
+                        });
+                    }
+                };
+                this.recorder.start();
+                if (this.isPaused) {
+                    try { this.recorder.pause(); } catch (e) {}
+                }
+                this.recordingStartTime = Date.now();
+            } catch (e) {
+                console.warn('⚠️ 录音初始化失败:', e);
+                this.recorder = null;
+                if (!this._recorderWarned) {
+                    this._recorderWarned = true;
+                    this.showClassroomHint('⚠️ 录制初始化失败，分享可继续但不会保存录像', 8000, { force: true });
+                }
+            }
+        },
+        async startScreenShare() {
+            return this._applyMediaMode('screen');
+        },
+        async startCameraShare() {
+            return this._applyMediaMode('camera');
+        },
+        async switchVideoSource() {
+            if (this.mediaSwitching || this.mediaMode === 'none') return;
+            return this._applyMediaMode(this.mediaMode === 'screen' ? 'camera' : 'screen');
+        },
+        async stopVideoShare() {
+            if (this.mediaSwitching || this.mediaMode === 'none') return;
+            await this._dropLocalVideo(false);
+        },
+        async _applyMediaMode(mode) {
+            if (!['screen', 'camera'].includes(mode)) return;
+            if (!this.currentUser || this.currentUser.role !== 'teacher') return;
+            if (this.mediaSwitching || mode === this.mediaMode) return;
+            if (!this.localMediaStream) {
+                this.showAlert('媒体尚未初始化，请重新进入课堂', 'warning', '无法切换');
+                return;
+            }
+            this.mediaSwitching = true;
+            let acquired = null;
+            try {
+                acquired = mode === 'screen'
+                    ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+                    : await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                const track = acquired.getVideoTracks()[0];
+                if (!track) throw new Error('未获取到视频轨道');
+                await this._replaceLocalVideoTrack(track, mode);
+            } catch (e) {
+                if (acquired) acquired.getTracks().forEach(t => t.stop());
+                if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) {
+                    if (mode === 'camera') {
+                        this.showAlert('摄像头权限被拒绝，请在浏览器地址栏允许后重试。', 'warning', '无法打开摄像头');
+                    }
+                    return;
+                }
+                this.showAlert('切换分享失败：' + ((e && e.message) || e), 'error', '切换分享');
+            } finally {
+                this.mediaSwitching = false;
+            }
+        },
+        async _replaceLocalVideoTrack(track, mode) {
+            const oldTrack = this.localMediaStream.getVideoTracks()[0];
+            if (oldTrack && oldTrack !== track) {
+                oldTrack.removeEventListener('ended', this._onLocalVideoEnded);
+                this.localMediaStream.removeTrack(oldTrack);
+                oldTrack.stop();
+            }
+            this._watchVideoTrack(track);
+            if (!this.localMediaStream.getVideoTracks().includes(track)) {
+                this.localMediaStream.addTrack(track);
+            }
+            this.mediaMode = mode;
+            this.statusText = mode === 'screen' ? 'Screen Sharing...' : 'Listening...';
+            this._bindLocalVideo(true);
+            this._startRecorder(this.localMediaStream);
+            await this._replaceAgoraVideoTrack(track);
+            this.showClassroomHint(mode === 'screen' ? '已切换为屏幕共享' : '已切换为摄像头', 3000);
+        },
+        async _dropLocalVideo(silent) {
+            const track = this.localMediaStream && this.localMediaStream.getVideoTracks()[0];
+            if (track) {
+                track.removeEventListener('ended', this._onLocalVideoEnded);
+                this.localMediaStream.removeTrack(track);
+                track.stop();
+            }
+            this.mediaMode = 'none';
+            if (!this.isPaused) this.statusText = 'Listening...';
+            this._bindLocalVideo(false);
+            if (this.localMediaStream) this._startRecorder(this.localMediaStream);
+            await this._replaceAgoraVideoTrack(null);
+            if (!silent) this.showClassroomHint('已停止视频分享', 3000);
+        },
+        _watchVideoTrack(track) {
+            if (!track) return;
+            track.removeEventListener('ended', this._onLocalVideoEnded);
+            track.addEventListener('ended', this._onLocalVideoEnded);
+        },
+        _onLocalVideoEnded() {
+            if (this.mediaMode === 'none') return;
+            this._dropLocalVideo(true);
+            this.showClassroomHint('分享已结束，可重新共享屏幕或打开摄像头', 7000, { force: true });
+        },
+        async _replaceAgoraVideoTrack(mediaStreamTrack) {
+            if (this.agoraLocalVideoTrack) {
+                try {
+                    if (this.agoraClient) await this.agoraClient.unpublish(this.agoraLocalVideoTrack);
+                } catch (e) {
+                    console.warn('Agora 取消发布本地视频失败:', e);
+                }
+                try { this.agoraLocalVideoTrack.close(); } catch (e) {}
+                this.agoraLocalVideoTrack = null;
+            }
+            if (!mediaStreamTrack || !this.agoraClient) return;
+            try {
+                this.agoraLocalVideoTrack = AgoraRTC.createCustomVideoTrack({
+                    mediaStreamTrack
+                });
+                await this.agoraClient.publish(this.agoraLocalVideoTrack);
+                console.log('✅ Agora: 本地视频已切换');
+            } catch (e) {
+                console.warn('Agora 发布本地视频失败:', e);
+                this.agoraLocalVideoTrack = null;
             }
         },
         detectVolume() {
@@ -1347,12 +2601,21 @@ new Vue({
         },
         // endClass 已移至下方统一版本
         _cleanupClassroom() {
+            this.closeGcaDashboard();
+            this.closeStudentGca();
+            if (this.meetingId) this.releaseServerClassroom(this.meetingId);
+            this.releaseClassroomLock();
             // 停止录制和媒体
             if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
             if (this.localMediaStream) {
+                const videoTrack = this.localMediaStream.getVideoTracks()[0];
+                if (videoTrack) videoTrack.removeEventListener('ended', this._onLocalVideoEnded);
                 this.localMediaStream.getTracks().forEach(t => t.stop());
                 this.localMediaStream = null;
             }
+            this.mediaMode = 'none';
+            this.mediaSwitching = false;
+            this.asrUnavailable = false;
             // 停止 Agora 本地轨道（关闭摄像头/麦克风）
             if (this.agoraLocalVideoTrack) {
                 this.agoraLocalVideoTrack.stop();
@@ -1382,6 +2645,7 @@ new Vue({
             // 返回主页
             this.currentView = 'main';
             this.meetingId = null;
+            this.viewingGroupId = null;
             this.meetingStatus = null;
             this.meetingStartedAt = null;
             this.meetingEndedAt = null;
@@ -1532,6 +2796,10 @@ new Vue({
             }
         },
         connectAsrWs() {
+            if (!this.localMediaStream || !this.localMediaStream.getAudioTracks().length) {
+                console.warn('⚠️ 无音轨，跳过 ASR 连接');
+                return;
+            }
             let protocol = location.protocol === 'https:' ? 'wss' : 'ws';
             if (this.asrWs) {
                 this.asrWs._manualClose = true;
@@ -1540,13 +2808,14 @@ new Vue({
             }
             const seq = (this.asrWsSeq || 0) + 1;
             this.asrWsSeq = seq;
-            const ws = new WebSocket(`${protocol}://${location.host}/ws-asr/${this.currentUser.username}/${this.meetingId}`);
+            const ws = new WebSocket(`${protocol}://${location.host}/ws-asr/${this.currentUser.username}/${this.meetingId}?token=${encodeURIComponent(this.sessionToken || '')}`);
             this.asrWs = ws;
 
             ws.onopen = () => {
                 if (this.asrWs !== ws || this.asrWsSeq !== seq) return;
                 console.log('✅ 实时ASR WebSocket已连接');
                 this._asrErrorShown = false;
+                this.asrUnavailable = false;
                 this.asrLastMessageAt = 0;
                 if (this.asrHealthTimer) clearTimeout(this.asrHealthTimer);
                 this.asrHealthTimer = setTimeout(() => {
@@ -1563,12 +2832,14 @@ new Vue({
                 let d = JSON.parse(e.data);
                 if (d.type === 'asr_partial') {
                     this.asrLastMessageAt = Date.now();
+                    this.asrUnavailable = false;
                     this.stopBrowserSpeechRecognition();
                     this.updateRealtimeSubtitle(d.username, d.text, false);
                     this.upsertAsrPartialToChat(d.username, d.text, d.asr_sentence_id);
                     return;
                 } else if (d.type === 'asr_final') {
                     this.asrLastMessageAt = Date.now();
+                    this.asrUnavailable = false;
                     this.stopBrowserSpeechRecognition();
                     this.updateRealtimeSubtitle(d.username, d.text, true);
                     this.appendAsrFinalToChat(d.username, d.text, d.asr_sentence_id);
@@ -1580,11 +2851,13 @@ new Vue({
                 } else if (d.type === 'asr_error') {
                     console.error('❌ 实时ASR不可用:', d.message || d);
                     this.asrLastMessageAt = 0;
+                    this.asrUnavailable = true;
                     if (!this._asrErrorShown) {
                         this._asrErrorShown = true;
                         this.showAlert(d.message || '实时语音转文字暂时不可用', 'warning', 'ASR连接异常');
                     }
                 } else if (d.type === 'asr_status') {
+                    this.asrUnavailable = false;
                     console.log('ℹ️ 实时ASR状态:', d.message || d);
                 } else if (d.type === 'asr_gate_status') {
                     if (d.status === 'passed') {
@@ -1689,11 +2962,30 @@ new Vue({
             });
             console.log('✅ Agora Client 初始化完成');
         },
+        // Agora 字符串 UID 只接受 1-255 位 ASCII；中文/空格/空值用稳定哈希兜底
+        agoraSafeUid(value) {
+            const raw = String(value ?? '').trim();
+            if (/^[A-Za-z0-9_.-]{1,255}$/.test(raw)) return raw;
+            let hash = 5381;
+            for (let i = 0; i < raw.length; i++) {
+                hash = ((hash << 5) + hash + raw.charCodeAt(i)) >>> 0;
+            }
+            return 'u' + hash.toString(36);
+        },
+        agoraMemberLabel(uid) {
+            if (uid === this.effectiveLocalAgoraUid && this.currentUser) {
+                return this.currentUser.student_id || this.currentUser.username || '我';
+            }
+            return String(uid);
+        },
         async _joinAgoraChannel() {
             if (this.meetingStatus !== 'running' || !this.meetingId || !this.currentUser || !this.localMediaStream) return;
             try {
                 const channel = String(this.meetingId);
-                const uid = String(this.currentUser.student_id);
+                const uid = this.agoraSafeUid(
+                    this.currentUser.student_id || this.currentUser.username || this.currentUser.id
+                );
+                this.localAgoraUid = uid;
                 // 从服务端获取 RTC 配置，避免前后端鉴权模式不一致
                 const tokenRes = await axios.get('/api/agora-token', {
                     params: { channel, uid, meeting_id: this.meetingId, _: Date.now() },
@@ -1796,6 +3088,7 @@ new Vue({
                     if (container) container.innerHTML = '';
                 });
                 this.agoraRemoteUsers = {};
+                this.localAgoraUid = null;
                 this.remoteStreams = {};
                 this.speakingMembers = {};
                 this.pinnedMember = null;
@@ -1811,7 +3104,7 @@ new Vue({
         },
         // 保留本地音频活跃检测（自己的麦克风，用于本地 speaking 状态）
         startLocalAudioAnalysis() {
-            if (!this.localMediaStream) return;
+            if (!this.localMediaStream || !this.localMediaStream.getAudioTracks().length) return;
             try {
                 const ctx = new (window.AudioContext || window.webkitAudioContext)();
                 const source = ctx.createMediaStreamSource(this.localMediaStream);
@@ -1820,7 +3113,7 @@ new Vue({
                 analyser.smoothingTimeConstant = 0.3;
                 source.connect(analyser);
                 const dataArray = new Uint8Array(analyser.frequencyBinCount);
-                const me = this.currentUser.student_id;
+                const me = this.effectiveLocalAgoraUid;
                 this._localAudioAnalysis = setInterval(() => {
                     analyser.getByteFrequencyData(dataArray);
                     let sum = 0;
@@ -2446,7 +3739,7 @@ new Vue({
         },
         connectWs() {
             let protocol = location.protocol==="https:"?"wss":"ws";
-            this.ws = new WebSocket(`${protocol}://${location.host}/ws/${this.currentUser.username}/${this.meetingId}`);
+            this.ws = new WebSocket(`${protocol}://${location.host}/ws/${this.currentUser.username}/${this.meetingId}?token=${encodeURIComponent(this.sessionToken || '')}`);
 
             // 清除旧的心跳定时器
             if (this.wsHeartbeatTimer) {
@@ -2702,7 +3995,7 @@ new Vue({
                         }
                     }
                     if (d.goals) this.goals = d.goals;
-                    if (d.relevance !== undefined) this.currentRelevance = d.relevance;
+                    if (d.relevance !== undefined && this.currentUser && d.username === this.currentUser.username) this.currentRelevance = d.relevance;
                     if (d.hint && d.username === this.currentUser.username) {
                         this.showClassroomHint(d.hint, 7000, { cooldownMs: this.classroomHintCooldownMs });
                     }
@@ -2733,6 +4026,12 @@ new Vue({
                 if (d.type === 'new_speech_fast' || d.type === 'new_emotion') {
                     // ✅ 每收到新消息就立即更新统计数据（无论在哪个页面）
                     this.scheduleRealtimeDataRefresh(500);
+                    if (d.type === 'new_speech_fast' && this.gcaDashboardData) {
+                        this.gcaDashboardStale = true;
+                    }
+                    if (d.type === 'new_speech_fast' && this.studentGcaData) {
+                        this.studentGcaStale = true;
+                    }
                     
                     // 观点聚类投票改为手动触发（点击左侧按钮），避免自动弹出打断课堂流程
                 }
@@ -2851,14 +4150,6 @@ new Vue({
                     }
                 }
                                 
-                // === 9. 资料推荐 ===
-                else if (d.type === 'material_recommendation') {
-                    console.log('📚 收到资料推荐:', d);
-                    this.recommendedMaterials = d.materials || [];
-                    this.showMaterialsPanel = true;
-                    this.showClassroomHint('📚 推荐了 ' + this.recommendedMaterials.length + ' 份资料', 5000, { cooldownMs: this.classroomHintCooldownMs });
-                }
-
                 // === 10. 目标完成通知 ===
                 else if (d.type === 'goal_completed') {
                     console.log('🎯 目标完成:', d);
@@ -2884,7 +4175,7 @@ new Vue({
                 // === 11. 话题建议推送 ===
                 else if (d.type === 'topic_suggestion') {
                     console.log('💬 话题建议:', d);
-                    this.showTopicSuggestionNotice(d.suggestion || '', d.reason || '');
+                    this.showTopicSuggestionNotice(d.suggestion || '', d.reason || '', d.hint_id || null);
                 }
             }
         },
@@ -2903,14 +4194,53 @@ new Vue({
             }, 5000);
         },
         async loadKnowledgeGraph() {
+            if (!this.meetingId) return;
+            this.disposeKnowledgeGraphChart();
+            this.knowledgeGraphLoading = true;
+            this.knowledgeGraphError = '';
             try {
-                let res = await axios.get(`/api/knowledge-graph/${this.meetingId}`);
-                if (res.data.status === 'success') {
+                const res = await axios.get(`/api/knowledge-graph/${this.meetingId}`);
+                if (res.data.status === 'success' && res.data.data && res.data.data.nodes && res.data.data.nodes.length) {
                     this.knowledgeGraphData = res.data.data;
                     this.renderKnowledgeGraph();
+                } else {
+                    this.knowledgeGraphData = null;
+                    this.disposeKnowledgeGraphChart();
+                    if (res.data.status === 'error') {
+                        this.knowledgeGraphError = res.data.message || '加载知识图谱失败';
+                    }
                 }
             } catch(e) {
+                this.knowledgeGraphData = null;
+                this.disposeKnowledgeGraphChart();
+                this.knowledgeGraphError = '加载知识图谱失败：' + (e.response?.data?.message || e.message);
                 console.error('加载知识图谱失败:', e);
+            } finally {
+                this.knowledgeGraphLoading = false;
+            }
+        },
+        async generateKnowledgeGraph() {
+            if (!this.meetingId || this.knowledgeGraphGenerating) return;
+            this.knowledgeGraphGenerating = true;
+            this.knowledgeGraphError = '';
+            try {
+                const res = await axios.post(`/api/knowledge-graph/${this.meetingId}/generate`);
+                if (res.data.status === 'success' && res.data.data) {
+                    this.knowledgeGraphData = res.data.data;
+                    this.renderKnowledgeGraph();
+                } else {
+                    this.knowledgeGraphError = res.data.message || '生成知识图谱失败';
+                }
+            } catch(e) {
+                this.knowledgeGraphError = '生成知识图谱失败：' + (e.response?.data?.message || e.message);
+            } finally {
+                this.knowledgeGraphGenerating = false;
+            }
+        },
+        disposeKnowledgeGraphChart() {
+            if (this.chartInstance) {
+                this.chartInstance.dispose();
+                this.chartInstance = null;
             }
         },
         async loadClassroomData(meetingId) {
@@ -2927,13 +4257,18 @@ new Vue({
                 await this.loadKnowledgeGraph();
                 // 加载统计数据（确保重新进入课堂时能看到历史统计）
                 await this.loadRealtimeStats();
+                // 补齐对话列表：已落库的发言 + 之后的实时消息
+                await this.loadChatHistory(meetingId);
             } catch(e) {
                 console.error('加载课堂数据失败:', e);
             }
         },
         renderKnowledgeGraph() {
-            if (!this.knowledgeGraphData || !this.knowledgeGraphData.nodes) return;
-            
+            if (!this.hasKnowledgeGraphData) {
+                this.disposeKnowledgeGraphChart();
+                return;
+            }
+
             this.$nextTick(() => {
                 const chartDom = document.getElementById('knowledgeGraphChart');
                 if (!chartDom) return;
@@ -2981,9 +4316,10 @@ new Vue({
                     }],
                     series: [{
                         type: 'graph',
-                        layout: 'force',
+                        // 单节点/无边时 force 布局可能不出图，改用环形布局
+                        layout: (this.knowledgeGraphData.links || []).length ? 'force' : 'circular',
                         data: this.knowledgeGraphData.nodes,
-                        links: this.knowledgeGraphData.links,
+                        links: this.knowledgeGraphData.links || [],
                         categories: this.knowledgeGraphData.categories,
                         roam: true,
                         label: {
@@ -3022,6 +4358,7 @@ new Vue({
                 };
                 
                 this.chartInstance.setOption(option);
+                this.$nextTick(() => this.chartInstance && this.chartInstance.resize());
             });
         },
         async summary() { let res = await axios.get(`/summary?meeting_id=${this.meetingId}`); this.showAlert(JSON.stringify(res.data, null, 2), 'info', '会议总结'); },
@@ -3231,7 +4568,11 @@ new Vue({
             formData.append('student_answer', text);
             formData.append('question_type', q.question_type || '简答题');
 
-            fetch('/api/grade-short-answer', { method: 'POST', body: formData })
+            fetch('/api/grade-short-answer', {
+                method: 'POST',
+                body: formData,
+                headers: { 'Authorization': `Bearer ${this.sessionToken}` }
+            })
                 .then(r => r.json())
                 .then(data => {
                     const isCorrect = data.is_correct;
@@ -3381,8 +4722,21 @@ new Vue({
             return new Promise((resolve) => {
                 fetch('/api/ai-tutor-stream', {
                     method: 'POST',
-                    body: formData
+                    body: formData,
+                    headers: { 'Authorization': `Bearer ${self.sessionToken}` }
                 }).then(response => {
+                    if (!response.ok) {
+                        aiMsg.streaming = false;
+                        aiMsg.content = response.status === 401
+                            ? '登录已失效，请重新登录后再试。'
+                            : `AI 服务暂时不可用（${response.status}），请稍后重试。`;
+                        self.$forceUpdate();
+                        resolve();
+                        return null;
+                    }
+                    return response;
+                }).then(response => {
+                    if (!response) return;
                     const reader = response.body.getReader();
                     const decoder = new TextDecoder();
                     let buffer = '';
@@ -3479,6 +4833,10 @@ new Vue({
         },
         // 返回主界面
         backToLobby() {
+            this.closeGcaDashboard();
+            this.closeStudentGca();
+            if (this.meetingId) this.releaseServerClassroom(this.meetingId);
+            this.releaseClassroomLock();
             // 清理定时器
             if (this.emotionRefreshTimer) {
                 clearInterval(this.emotionRefreshTimer);
@@ -3503,8 +4861,6 @@ new Vue({
             if (this.graphUpdateInterval) clearInterval(this.graphUpdateInterval);
             if (this.analyzingCleanupInterval) clearInterval(this.analyzingCleanupInterval);
 
-            // 停止沉默检测定时器
-            this.stopSilenceChecks();
 
             // 停止实时音频处理节点
             if (this.audioProcessor) {
@@ -3522,7 +4878,14 @@ new Vue({
                 videoEl.srcObject.getTracks().forEach(track => track.stop());
                 videoEl.srcObject = null;
             }
+            if (this.localMediaStream) {
+                const videoTrack = this.localMediaStream.getVideoTracks()[0];
+                if (videoTrack) videoTrack.removeEventListener('ended', this._onLocalVideoEnded);
+            }
             this.localMediaStream = null;
+            this.mediaMode = 'none';
+            this.mediaSwitching = false;
+            this.asrUnavailable = false;
 
             // 停止 Agora 本地轨道（关闭摄像头/麦克风）
             if (this.agoraLocalVideoTrack) {
@@ -3565,6 +4928,7 @@ new Vue({
             // 重置课堂状态
             this.pageState = 'lobby';
             this.meetingId = null;
+            this.viewingGroupId = null;
             this.meetingStatus = null;
             this.meetingStartedAt = null;
             this.meetingEndedAt = null;
@@ -3572,7 +4936,8 @@ new Vue({
             this.joined = false;
             this.msgs = [];
             this.goals = [];
-            this.currentRelevance = 0;
+            this.closeClassModal();
+            this.currentRelevance = null;
             this.hint = null;
             this.topicSuggestion.show = false;
             this.classroomAIMessages = [];
@@ -3659,32 +5024,6 @@ new Vue({
             return `已完成${doneGoals.length}个目标,接下来关注: ${pendingGoals[0].desc}。建议结合已学知识进行递进式教学。`;
         },
         // 沉默检测和话题建议
-        startSilenceChecks() {
-            if (this.meetingStatus !== 'running') return;
-            // 每30秒检查一次全组沉默
-            this.silenceCheckTimer = setInterval(async () => {
-                if (!this.meetingId || !this.joined || this.meetingStatus !== 'running') return;
-                try {
-                    const fd = new FormData();
-                    fd.append('meeting_id', this.meetingId);
-                    await axios.post('/api/check-silence', fd);
-                } catch(e) { /* 静默失败 */ }
-            }, 30000);
-
-            // 每60秒检查一次沉默成员
-            this.quietCheckTimer = setInterval(async () => {
-                if (!this.meetingId || !this.joined || this.meetingStatus !== 'running') return;
-                try {
-                    const fd = new FormData();
-                    fd.append('meeting_id', this.meetingId);
-                    await axios.post('/api/check-quiet-members', fd);
-                } catch(e) { /* 静默失败 */ }
-            }, 60000);
-        },
-        stopSilenceChecks() {
-            if (this.silenceCheckTimer) { clearInterval(this.silenceCheckTimer); this.silenceCheckTimer = null; }
-            if (this.quietCheckTimer) { clearInterval(this.quietCheckTimer); this.quietCheckTimer = null; }
-        },
         async loadStudentHomeStats() {
             if (!this.currentUser || this.currentUser.role !== 'student') return;
             try {
@@ -4093,8 +5432,7 @@ new Vue({
                         const matchedKey = res.data.current_user_key || allKeys.find(key => ownCandidates.includes(String(key)));
                         if (matchedKey && this.allIndividualEmotions[matchedKey]) {
                             this.individualEmotions = { [matchedKey]: this.allIndividualEmotions[matchedKey] };
-                        } else if (allKeys.length === 1) {
-                            this.individualEmotions = { [allKeys[0]]: this.allIndividualEmotions[allKeys[0]] };
+                        
                         }
                     }
 
@@ -4464,6 +5802,10 @@ new Vue({
         },
         // 渲染情绪图表
         renderEmotionCharts() {
+            if (!this.isTeacherRole && this.currentUser && !this.selectedMember) {
+                this.selectedMember = this.currentUser.username;
+            }
+
             if (this.emotionMode === 'group') {
                 this.renderGroupEmotionChart();
             } else {
@@ -4473,6 +5815,7 @@ new Vue({
         // 渲染群体情绪图（多条折线，每个成员一条）
         renderGroupEmotionChart() {
             try {
+                if (this.classroomTab !== 'stats' || this.classroomPanelCollapsed) return;
                 const el = document.getElementById('groupEmotionChart');
                 if (!el) return;
 
@@ -4501,7 +5844,8 @@ new Vue({
                         title: {
                             text: '群体情绪波动',
                             left: 'center',
-                            textStyle: { fontSize: 16, color: '#065f46', fontWeight: 'bold' }
+                            top: 2,
+                            textStyle: { fontSize: 13, color: '#065f46', fontWeight: 'bold' }
                         },
                         tooltip: {
                             trigger: 'item',
@@ -4514,7 +5858,7 @@ new Vue({
                                 return `<b>${params.seriesName}</b><br/>时间: ${time}<br/>情绪值: ${params.data[1]}<br/><span style="color:#fbbf24">💡 点击查看视频</span>`;
                             }
                         },
-                        grid: { left: 60, right: 30, top: 80, bottom: 90 },
+                        grid: { left: 46, right: 14, top: 54, bottom: 30 },
                         xAxis: {
                             type: 'time',
                             minInterval: 60 * 1000,
@@ -4530,17 +5874,17 @@ new Vue({
                         },
                         yAxis: {
                             type: 'value', min: 0, max: 100,
-                            name: '情绪值',
+
                             nameTextStyle: { color: '#065f46', fontSize: 12 },
                             axisLabel: { fontSize: 11, color: '#166534' },
                             axisLine: { lineStyle: { color: '#10b981' } },
                             splitLine: { lineStyle: { color: 'rgba(16,185,129,0.25)', type: 'dashed' } }
                         },
-                        legend: { top: 35, textStyle: { color: '#065f46', fontSize: 12 } },
-                        dataZoom: [
-                            { type: 'inside', xAxisIndex: 0, filterMode: 'none' },
-                            { type: 'slider', xAxisIndex: 0, filterMode: 'none', height: 18, bottom: 25, borderColor: '#86efac', fillerColor: 'rgba(16,185,129,0.2)', handleStyle: { color: '#10b981' } }
-                        ],
+                        legend: { type: 'scroll', top: 20, left: 8, right: 8,
+                                  itemWidth: 12, itemHeight: 8, itemGap: 7,
+                                  pageIconSize: 9, pageTextStyle: { fontSize: 9 },
+                                  textStyle: { color: '#065f46', fontSize: 9.5 } },
+
                         animationDuration: 500,
                         animationEasing: 'cubicOut',
                         series: []
@@ -4551,7 +5895,16 @@ new Vue({
 
                 // 如果没有数据
                 if (!this.allIndividualEmotions || Object.keys(this.allIndividualEmotions).length === 0) {
-                    chart.setOption({ series: [], legend: { data: [] } }, false);
+                    chart.setOption({
+                        title: {
+                            text: '暂无群体情绪数据',
+                            left: 'center',
+                            top: 'middle',
+                            textStyle: { color: '#9ca3af', fontSize: 13, fontWeight: 'normal' }
+                        },
+                        series: [],
+                        legend: { data: [] }
+                    }, false);
                     return;
                 }
 
@@ -4581,10 +5934,11 @@ new Vue({
                         name: member,
                         type: 'line',
                         data: displayData.map(d => [d._ts, d.emotion_value]),
-                        smooth: false,
+                        smooth: true,
                         symbol: 'circle',
-                        symbolSize: 8,
-                        lineStyle: { width: 3, color: colors[idx % colors.length] },
+                        symbolSize: 4,
+                        showSymbol: false,
+                        lineStyle: { width: 1.6, color: colors[idx % colors.length], opacity: 0.9 },
                         itemStyle: { color: colors[idx % colors.length] },
                         large: true,
                         sampling: 'lttb'
@@ -4592,7 +5946,16 @@ new Vue({
                 });
 
                 // 只更新数据部分，不覆盖用户的 dataZoom 位置
-                chart.setOption({ series: series, legend: { data: legendData } }, false);
+                chart.setOption({
+                    title: {
+                        text: '群体情绪波动',
+                        left: 'center',
+                        top: 2,
+                        textStyle: { fontSize: 13, color: '#065f46', fontWeight: 'bold' }
+                    },
+                    series,
+                    legend: { data: legendData }
+                }, false);
                 // 确保图表尺寸正确（v-show 切换后可能需要重新计算）
                 this.$nextTick(() => chart.resize());
 
@@ -4603,6 +5966,7 @@ new Vue({
         // 渲染个体情绪图
         renderIndividualEmotionChart() {
             try {
+                if (this.classroomTab !== 'stats' || this.classroomPanelCollapsed) return;
                 const el = document.getElementById('individualEmotionChart');
                 if (!el) {
                     console.log('⚠️ 个体情绪图表元素不存在');
@@ -4669,25 +6033,13 @@ new Vue({
                             type: 'value',
                             min: 0,
                             max: 100,
-                            name: '情绪值',
+
                             nameTextStyle: { color: '#065f46', fontSize: 12 },
                             axisLabel: { fontSize: 11, color: '#166534' },
                             axisLine: { lineStyle: { color: '#10b981' } },
                             splitLine: { lineStyle: { color: 'rgba(16,185,129,0.25)', type: 'dashed' } }
                         },
-                        dataZoom: [
-                            { type: 'inside', xAxisIndex: 0, filterMode: 'none' },
-                            {
-                                type: 'slider',
-                                xAxisIndex: 0,
-                                filterMode: 'none',
-                                height: 18,
-                                bottom: 25,
-                                borderColor: '#86efac',
-                                fillerColor: 'rgba(16,185,129,0.2)',
-                                handleStyle: { color: '#10b981' }
-                            }
-                        ],
+
                         animationDuration: 500,
                         animationEasing: 'cubicOut',
                         series: []
@@ -4764,7 +6116,70 @@ new Vue({
             }
         },
         // 渲染统计图表
+        // 学生端：按 2 分钟窗口统计「我的发言次数」
+        renderMySpeechChart() {
+            try {
+                if (this.isTeacherRole) return;
+                const el = document.getElementById('mySpeechChart');
+                if (!el || !el.offsetWidth) return;
+                const items = (this.mySpeechMsgs || []).slice().sort(
+                    (a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0)
+                );
+                const bucketMs = 2 * 60 * 1000;
+                const buckets = new Map();
+                items.forEach((m) => {
+                    const ts = Number(m.timestamp) || 0;
+                    if (!ts) return;
+                    const key = Math.floor(ts / bucketMs) * bucketMs;
+                    buckets.set(key, (buckets.get(key) || 0) + 1);
+                });
+                const keys = Array.from(buckets.keys()).sort((a, b) => a - b);
+                const labels = keys.map((k) =>
+                    new Date(k).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+                );
+                const values = keys.map((k) => buckets.get(k));
+                let chart = this.chartInstances.mySpeechChart;
+                if (!chart || chart.isDisposed()) {
+                    chart = echarts.init(el);
+                    this.chartInstances.mySpeechChart = chart;
+                }
+                chart.setOption({
+                    grid: { left: 34, right: 12, top: 18, bottom: 26 },
+                    tooltip: { trigger: 'axis' },
+                    xAxis: {
+                        type: 'category',
+                        data: labels.length ? labels : ['暂无'],
+                        axisLabel: { fontSize: 9, color: '#718087' },
+                        axisLine: { lineStyle: { color: '#cbd5da' } },
+                    },
+                    yAxis: {
+                        type: 'value',
+                        minInterval: 1,
+                        axisLabel: { fontSize: 9, color: '#718087' },
+                        splitLine: { lineStyle: { color: 'rgba(62,142,145,0.14)' } },
+                    },
+                    series: [{
+                        type: 'bar',
+                        data: values,
+                        barMaxWidth: 22,
+                        itemStyle: {
+                            borderRadius: [4, 4, 0, 0],
+                            color: {
+                                type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+                                colorStops: [
+                                    { offset: 0, color: '#4fb3a6' },
+                                    { offset: 1, color: '#2f6b63' },
+                                ],
+                            },
+                        },
+                    }],
+                }, true);
+            } catch (e) {
+                console.warn('我的发言次数图渲染失败:', e);
+            }
+        },
         renderStatsCharts() {
+            if (this.classroomTab !== 'stats' || this.classroomPanelCollapsed) return;
             console.log('🎨 开始渲染统计图表...');
             console.log('  - pieChartData:', this.pieChartData);
             console.log('  - interactionData:', this.interactionData);
@@ -4801,17 +6216,17 @@ new Vue({
                         label: { show: true, formatter: '{b}\n{d}%', fontSize: 10 },
                         emphasis: { itemStyle: { shadowBlur: 10, shadowColor: 'rgba(0,0,0,0.3)' } }
                     }],
-                    // 数据为空时显示提示
-                    graphic: chartData.length === 0 ? [{
+                    // 常驻空态文字：有数据时置空，避免合并更新后旧文字残留
+                    graphic: [{
                         type: 'text',
                         left: 'center',
                         top: 'middle',
                         style: {
-                            text: '暂无数据',
+                            text: chartData.length === 0 ? '暂无数据' : '',
                             fontSize: 14,
                             fill: '#999'
                         }
-                    }] : []
+                    }]
                 }, false);  // notMerge: false
             }
             
@@ -4854,21 +6269,21 @@ new Vue({
                         },
                         label: { show: true, position: 'top', fontSize: 10, color: '#333' }
                     }],
-                    // 数据为空时显示提示
-                    graphic: chartData.length === 0 ? [{
+                    // 常驻空态文字：有数据时置空，避免合并更新后旧文字残留
+                    graphic: [{
                         type: 'text',
                         left: 'center',
                         top: 'middle',
                         style: {
-                            text: '暂无数据',
+                            text: chartData.length === 0 ? '暂无数据' : '',
                             fontSize: 14,
                             fill: '#999'
                         }
-                    }] : []
+                    }]
                 }, false);
             }
 
-            // 小组成员平均学习状态曲线
+            // 小组成员平均情绪值曲线
             const avgLearningEl = document.getElementById('avgLearningChart');
             if (avgLearningEl) {
                 if (!this.chartInstances.avgLearningChart || this.chartInstances.avgLearningChart.isDisposed()) {
@@ -4880,7 +6295,7 @@ new Vue({
                 if (!timeline.length) {
                     avgLearningChart.setOption({
                         title: {
-                            text: '暂无学习状态数据',
+                            text: '暂无情绪趋势数据',
                             left: 'center',
                             top: 'middle',
                             textStyle: { color: '#9ca3af', fontSize: 13, fontWeight: 'normal' }
@@ -4908,7 +6323,7 @@ new Vue({
                         },
                         tooltip: {
                             trigger: 'axis',
-                            formatter: params => `${params[0].axisValue}<br/>平均学习状态: ${params[0].data}`
+                            formatter: params => `${params[0].axisValue}<br/>平均情绪值: ${params[0].data}`
                         },
                         grid: { left: 42, right: 20, top: 42, bottom: 36 },
                         xAxis: {
@@ -4924,7 +6339,7 @@ new Vue({
                             type: 'value',
                             min: 0,
                             max: 100,
-                            name: '平均学习评分',
+                            name: '平均情绪值',
                             nameTextStyle: { fontSize: 11, color: '#6b7280' },
                             axisLabel: { fontSize: 10, color: '#6b7280' },
                             splitLine: { lineStyle: { color: '#e5e7eb' } }
@@ -4988,6 +6403,12 @@ new Vue({
                         top: 6,
                         textStyle: { fontSize: 13, color: '#4b5563', fontWeight: 'bold' }
                     },
+                    graphic: members.length ? [] : [{
+                        type: 'text',
+                        left: 'center',
+                        top: 'middle',
+                        style: { text: '暂无互动数据', fontSize: 13, fill: '#9ca3af' }
+                    }],
                     tooltip: {
                         trigger: 'item',
                         formatter: params => {
@@ -5022,25 +6443,42 @@ new Vue({
                     
             // ✅ 关键修复：渲染完成后调用resize()确保图表占据全宽
             this.$nextTick(() => {
-                if (this.chartInstances.pieChart) this.chartInstances.pieChart.resize();
-                if (this.chartInstances.barChart) this.chartInstances.barChart.resize();
-                if (this.chartInstances.avgLearningChart) this.chartInstances.avgLearningChart.resize();
-                if (this.chartInstances.graphChart) this.chartInstances.graphChart.resize();
+                this.resizeStatsCharts();
                 console.log('✅ 所有图表已resize');
             });
-                    
+
             // 旧的情绪波动图（已废弃，不再渲染）
             // 情绪相关的图表现在由独立的方法处理
+        },
+        resizeStatsCharts() {
+            Object.values(this.chartInstances || {}).forEach(chart => {
+                if (chart && !chart.isDisposed()) chart.resize();
+            });
+        },
+        setChartEmpty(chart, text) {
+            if (!chart || chart.isDisposed()) return;
+            chart.setOption({
+                title: {
+                    text,
+                    left: 'center',
+                    top: 'middle',
+                    textStyle: { color: '#9ca3af', fontSize: 13, fontWeight: 'normal' }
+                },
+                series: []
+            }, true);
         },
         // ===== 教师数据看板方法 =====
         // 打开数据看板
         openTeacherDashboard(group) {
             this.tdMeetingId = group.meeting_id;
             this.tdGroupInfo = group;
+            this.tdGcaData = null;
+            this.tdGcaError = '';
             this.showTeacherDashboard = true;
             this.tdLoading = true;
             this.$nextTick(() => {
                 this.loadTeacherDashboardData();
+                this.loadTdGcaSummary();
             });
         },
         // 关闭数据看板
@@ -5053,6 +6491,10 @@ new Vue({
             if (this.tdWindowDebounceTimer) {
                 clearTimeout(this.tdWindowDebounceTimer);
                 this.tdWindowDebounceTimer = null;
+            }
+            if (this.tdGcaRequestController) {
+                this.tdGcaRequestController.abort();
+                this.tdGcaRequestController = null;
             }
             // 关闭视频播放器
             this.closeTdVideoPlayer();
@@ -5074,12 +6516,101 @@ new Vue({
             this.tdMemberScores = [];
             this.tdIndividualEmotions = {};
             this.tdGroupEmotionTimeline = [];
+            this.tdGcaData = null;
+            this.tdGcaLoading = false;
+            this.tdGcaError = '';
             this.tdSelectedMember = '';
             this.tdTimeWindow = 0;
             this.tdRequestSeq = 0;
             this.tdSwitchLoading = false;
             this.tdMeetingId = null;
             this.tdGroupInfo = null;
+        },
+        async refreshTeacherDashboard() {
+            await Promise.allSettled([
+                this.loadTeacherDashboardData(),
+                this.loadTdGcaSummary(),
+            ]);
+        },
+        async loadTdGcaSummary() {
+            if (!this.tdMeetingId || !this.currentUser || this.currentUser.role !== 'teacher') return;
+            if (this.tdGcaRequestController) this.tdGcaRequestController.abort();
+            const controller = new AbortController();
+            this.tdGcaRequestController = controller;
+            this.tdGcaLoading = true;
+            this.tdGcaError = '';
+            try {
+                const dataUrl = this.gcaDemoMode
+                    ? GCA_DEMO_DATA_URL
+                    : `/api/gca-dashboard/${this.tdMeetingId}`;
+                const response = await axios.get(dataUrl, {
+                    signal: controller.signal,
+                    timeout: 120000,
+                });
+                this.tdGcaData = response.data;
+            } catch (error) {
+                if (error.name === 'AbortError' || error.code === 'ERR_CANCELED') return;
+                const detail = error.response && error.response.data && error.response.data.detail;
+                this.tdGcaError = detail || error.message || '整节课 GCA 分析加载失败';
+            } finally {
+                if (this.tdGcaRequestController === controller) {
+                    this.tdGcaLoading = false;
+                    this.tdGcaRequestController = null;
+                }
+            }
+        },
+        tdGcaMetricStats(metricKey) {
+            return (((this.tdGcaData || {}).group_metrics || {})[metricKey]) || {};
+        },
+        tdGcaCanShowMetrics() {
+            const status = this.tdGcaData && this.tdGcaData.status;
+            return status === 'success' || status === 'single_speaker';
+        },
+        tdGcaStatusText() {
+            const status = this.tdGcaData && this.tdGcaData.status;
+            const labels = {
+                success: '分析正常',
+                empty_transcript: '暂无学生发言',
+                single_speaker: '目前只有一名学生发言',
+                insufficient_data: '数据不足',
+                invalid_input: '输入数据异常',
+                not_found: '课堂不存在',
+                internal_error: '分析暂时不可用',
+            };
+            return labels[status] || '等待分析';
+        },
+        async enterClassroomForGcaAnalysis() {
+            const targetMeetingId = this.tdMeetingId;
+            const classroom = { ...(this.tdGroupInfo || {}), meeting_id: targetMeetingId };
+            const status = classroom.status || 'running';
+            if (!targetMeetingId) {
+                this.showAlert('未找到对应课堂，无法进入', 'error', '进入失败');
+                return;
+            }
+            if (status === 'created') {
+                this.showAlert('课堂尚未开始，暂时没有完整 GCA 分析', 'info', '课堂待开始');
+                return;
+            }
+            if (status === 'ended') {
+                this.showAlert('课堂已经结束，可直接查看当前页面中的整节课 GCA 协作总结', 'info', '课堂已结束');
+                return;
+            }
+
+            this.closeTeacherDashboard();
+            this.selectedClass = null;
+
+            if (status === 'running') {
+                await this.enterGroupView({ ...classroom, status: 'running' });
+                if (String(this.meetingId) !== String(targetMeetingId) || this.pageState !== 'classroom') {
+                    return;
+                }
+            } else {
+                this.showAlert('当前课堂状态无法进入', 'info', '进入失败');
+                return;
+            }
+
+            await this.$nextTick();
+            await this.openGcaDashboard(targetMeetingId);
         },
         setTdTimeWindow(minutes) {
             const parsed = Number(minutes);
@@ -5115,7 +6646,7 @@ new Vue({
                 const signal = this.tdRequestController.signal;
                 // 并行请求统计和情绪数据
                 const [statsRes, emotionRes] = await Promise.all([
-                    axios.get(`/api/realtime-stats/${this.tdMeetingId}`, { timeout: 120000, signal }),
+                    axios.get(`/api/realtime-stats/${this.tdMeetingId}?minutes=${this.tdTimeWindow}`, { timeout: 120000, signal }),
                     axios.get(`/api/emotion-details/${this.tdMeetingId}?minutes=${this.tdTimeWindow}`, { timeout: 120000, signal })
                 ]);
 
@@ -5177,6 +6708,7 @@ new Vue({
                     this.tdChartInstances.pieChart = echarts.init(pieEl);
                 }
                 this.tdChartInstances.pieChart.setOption({
+                    title: { text: '' },
                     tooltip: { trigger: 'item', formatter: '{b}: {c}次 ({d}%)' },
                     color: ['#3E8E91', '#2D6A6D', '#5FA8AB', '#4BA3B0', '#E88C5D', '#6B9396'],
                     series: [{
@@ -5188,6 +6720,11 @@ new Vue({
                         emphasis: { itemStyle: { shadowBlur: 10, shadowColor: 'rgba(0,0,0,0.3)' } }
                     }]
                 }, false);
+            } else if (pieEl) {
+                if (!this.tdChartInstances.pieChart || this.tdChartInstances.pieChart.isDisposed()) {
+                    this.tdChartInstances.pieChart = echarts.init(pieEl);
+                }
+                this.setChartEmpty(this.tdChartInstances.pieChart, '暂无发言数据');
             }
 
             // 柱状图
@@ -5199,6 +6736,7 @@ new Vue({
                 const names = this.tdPieData.map(d => d.name);
                 const values = this.tdPieData.map(d => d.value);
                 this.tdChartInstances.barChart.setOption({
+                    title: { text: '' },
                     tooltip: { trigger: 'axis', formatter: '{b}: {c}次' },
                     xAxis: {
                         type: 'category',
@@ -5225,9 +6763,14 @@ new Vue({
                         label: { show: true, position: 'top', fontSize: 11, color: '#333' }
                     }]
                 }, false);
+            } else if (barEl) {
+                if (!this.tdChartInstances.barChart || this.tdChartInstances.barChart.isDisposed()) {
+                    this.tdChartInstances.barChart = echarts.init(barEl);
+                }
+                this.setChartEmpty(this.tdChartInstances.barChart, '暂无发言数据');
             }
 
-            // 小组成员平均学习状态曲线
+            // 小组成员平均情绪值曲线
             const avgLearningEl = document.getElementById('tdAvgLearningChart');
             if (avgLearningEl) {
                 if (!this.tdChartInstances.avgLearningChart || this.tdChartInstances.avgLearningChart.isDisposed()) {
@@ -5239,7 +6782,7 @@ new Vue({
                 if (!timeline.length) {
                     avgLearningChart.setOption({
                         title: {
-                            text: '暂无学习状态数据',
+                            text: '暂无情绪趋势数据',
                             left: 'center',
                             top: 'middle',
                             textStyle: { color: '#9ca3af', fontSize: 14, fontWeight: 'normal' }
@@ -5267,7 +6810,7 @@ new Vue({
                         },
                         tooltip: {
                             trigger: 'axis',
-                            formatter: params => `${params[0].axisValue}<br/>平均学习状态: ${params[0].data}`
+                            formatter: params => `${params[0].axisValue}<br/>平均情绪值: ${params[0].data}`
                         },
                         grid: { left: 48, right: 24, top: 52, bottom: 42 },
                         xAxis: {
@@ -5283,7 +6826,7 @@ new Vue({
                             type: 'value',
                             min: 0,
                             max: 100,
-                            name: '平均学习评分',
+                            name: '平均情绪值',
                             nameTextStyle: { fontSize: 12, color: '#6b7280' },
                             axisLabel: { fontSize: 11, color: '#6b7280' },
                             splitLine: { lineStyle: { color: '#e5e7eb' } }
@@ -5346,6 +6889,12 @@ new Vue({
                         top: 10,
                         textStyle: { fontSize: 15, color: '#4b5563', fontWeight: 'bold' }
                     },
+                    graphic: members.length ? [] : [{
+                        type: 'text',
+                        left: 'center',
+                        top: 'middle',
+                        style: { text: '暂无互动数据', fontSize: 13, fill: '#9ca3af' }
+                    }],
                     tooltip: {
                         trigger: 'item',
                         formatter: params => {
@@ -5432,10 +6981,7 @@ new Vue({
                         axisLine: { lineStyle: { color: '#10b981' } },
                         splitLine: { lineStyle: { color: 'rgba(16,185,129,0.25)', type: 'dashed' } }
                     },
-                    dataZoom: [
-                        { type: 'inside', xAxisIndex: 0, filterMode: 'none' },
-                        { type: 'slider', xAxisIndex: 0, filterMode: 'none', height: 18, bottom: 25, borderColor: '#86efac', fillerColor: 'rgba(16,185,129,0.2)', handleStyle: { color: '#10b981' } }
-                    ],
+
                     animationDuration: 500,
                     animationEasing: 'cubicOut',
                     series: []
@@ -5558,10 +7104,7 @@ new Vue({
                         right: 20,
                         textStyle: { color: '#065f46', fontSize: 12 }
                     },
-                    dataZoom: [
-                        { type: 'inside', xAxisIndex: 0, filterMode: 'none' },
-                        { type: 'slider', xAxisIndex: 0, filterMode: 'none', height: 18, bottom: 25, borderColor: '#86efac', fillerColor: 'rgba(16,185,129,0.2)', handleStyle: { color: '#10b981' } }
-                    ],
+
                     animationDuration: 500,
                     animationEasing: 'cubicOut',
                     series: []
@@ -5748,8 +7291,20 @@ new Vue({
             }
         },
         // 下载习题
-        downloadExercises(reportId) {
-            window.open(`/api/download-exercises/${reportId}`, '_blank');
+        async downloadExercises(reportId) {
+            try {
+                const res = await axios.get(`/api/download-exercises/${reportId}`, { responseType: 'blob' });
+                const url = window.URL.createObjectURL(res.data);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `exercises_${reportId}.txt`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+            } catch (e) {
+                this.showAlert('下载习题失败: ' + (e.message || e), 'error', '下载失败');
+            }
         },
         // 格式化日期
         formatDate(isoStr) {
@@ -5816,6 +7371,14 @@ new Vue({
                 this.showAlert(this.meetingStatusLabel(group.status), 'info', '当前课堂不可进入');
                 return;
             }
+            if (!(await this.claimServerClassroom(group.meeting_id))) {
+                return;
+            }
+            if (!(await this.acquireClassroomLock(group.meeting_id))) {
+                this.releaseServerClassroom(group.meeting_id);
+                this.showAlert('该课堂已在另一个窗口打开，请先关闭原窗口', 'warning', '无法进入课堂');
+                return;
+            }
             this.viewingGroupId = group.meeting_id;
             this.meetingId = group.meeting_id;
             this.meetingStatus = 'running';
@@ -5835,6 +7398,14 @@ new Vue({
         async enterClassFromHistory(classItem) {
             if (classItem.status !== 'running') {
                 this.showAlert(this.meetingStatusLabel(classItem.status), 'info', '当前课堂不可进入');
+                return;
+            }
+            if (!(await this.claimServerClassroom(classItem.meeting_id))) {
+                return;
+            }
+            if (!(await this.acquireClassroomLock(classItem.meeting_id))) {
+                this.releaseServerClassroom(classItem.meeting_id);
+                this.showAlert('该课堂已在另一个窗口打开，请先关闭原窗口', 'warning', '无法进入课堂');
                 return;
             }
             this.meetingId = classItem.meeting_id;
@@ -5857,6 +7428,14 @@ new Vue({
                 this.showAlert(this.meetingStatusLabel(cls.status), 'info', '当前课堂不可进入');
                 return;
             }
+            if (!(await this.claimServerClassroom(cls.meeting_id))) {
+                return;
+            }
+            if (!(await this.acquireClassroomLock(cls.meeting_id))) {
+                this.releaseServerClassroom(cls.meeting_id);
+                this.showAlert('该课堂已在另一个窗口打开，请先关闭原窗口', 'warning', '无法进入课堂');
+                return;
+            }
             this.meetingId = cls.meeting_id;
             this.meetingStatus = cls.status;
             this.meetingStartedAt = cls.started_at || null;
@@ -5866,7 +7445,6 @@ new Vue({
             this.pageState = 'classroom';
             this.classStartTime = this.meetingStartedAt ? new Date(this.meetingStartedAt).getTime() : Date.now();
             this.startTimer();
-            this.startSilenceChecks();
             // 加载目标和图谱数据
             await this.loadClassroomData(cls.meeting_id);
             this.$nextTick(async () => {
@@ -5983,7 +7561,7 @@ new Vue({
         // 查看学生报告详情
         viewStudentReport(report) {
             // 在新窗口打开报告详情
-            this.showAlert(`查看 ${report.student_name} 的报告:\n发言次数: ${report.speech_count}\n专注度: ${report.avg_relevance}%\n评价: ${report.summary || '无'}`, 'info', '学生报告');
+            this.showAlert(`查看 ${report.student_name} 的报告:\n发言次数: ${report.speech_count}\n发言相关度: ${report.avg_relevance}%\n评价: ${report.summary || '无'}`, 'info', '学生报告');
         },
         // 下载学生报告PDF
         async downloadStudentPDF(report) {
@@ -6071,6 +7649,24 @@ new Vue({
         }
     },
     beforeDestroy() {
+        this.closeGcaDashboard();
+        this.stopSessionHeartbeat();
+        if (this.meetingId) this.releaseServerClassroom(this.meetingId);
+        this.revokeServerSession();
+        this.releaseClassroomLock();
+        window.removeEventListener('storage', this.handleStorageEvent);
+        window.removeEventListener('pagehide', this.handlePageHide);
+        if (this._onWindowResize) {
+            window.removeEventListener('resize', this._onWindowResize);
+        }
+        if (this._resizeTimer) {
+            clearTimeout(this._resizeTimer);
+        }
+        if (this.sessionChannel) {
+            this.sessionChannel.close();
+            this.sessionChannel = null;
+        }
+        this.releaseSession();
         this.cleanupVoiceprintRecorder();
         this.resetVoiceprintSample();
         this.stopBrowserSpeechRecognition();
@@ -6103,6 +7699,8 @@ new Vue({
                 this.loadKnowledgeGraph();
             } else if (newVal && this.knowledgeGraphData) {
                 this.renderKnowledgeGraph();
+            } else if (!newVal) {
+                this.disposeKnowledgeGraphChart();
             }
         }
     }
