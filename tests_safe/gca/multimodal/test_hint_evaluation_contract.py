@@ -36,18 +36,21 @@ def _ctx(utterances=None):
 
 
 def _hint(**changes):
-    return dict(
-        id=9,
-        meeting_id="1",
-        hint_type="cognitive_deepening",
-        target_type="student",
-        target_user_id="2",
-        status="sent",
-        sent_at=10,
-        round_number=1,
-        parent_hint_id=None,
-        text="为什么要排队？",
-    ) | changes
+    return (
+        dict(
+            id=9,
+            meeting_id="1",
+            hint_type="cognitive_deepening",
+            target_type="student",
+            target_user_id="2",
+            status="sent",
+            sent_at=10,
+            round_number=1,
+            parent_hint_id=None,
+            text="为什么要排队？",
+        )
+        | changes
+    )
 
 
 def test_evaluate_not_required():

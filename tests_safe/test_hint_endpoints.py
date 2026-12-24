@@ -201,7 +201,11 @@ def test_check_quiet_members_creates_student_candidate(
     _broadcasts, personal, generated = hint_mocks
     _stub_candidates(
         monkeypatch,
-        [_candidate("low_participation", str(seeded_ids["student_id"]), meeting_id=running_meeting.id)],
+        [
+            _candidate(
+                "low_participation", str(seeded_ids["student_id"]), meeting_id=running_meeting.id
+            )
+        ],
     )
 
     response = client.post(
