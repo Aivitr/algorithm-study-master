@@ -1,6 +1,6 @@
 # 多模态 Hint 生成与认知追问（成员二）
 
-以分工 §2.2、正式设计 §3、§6、§8 为准。当前没有正式 HintContext、HintEvaluation 和扩展后的 HintCandidate。测试用例中的对象仅用于验证，不定义公共字段。
+以分工 §2.2、正式设计 §3、§6、§8 为准。HintContext、HintEvaluation 和扩展后的 HintCandidate 已正式交付（HintContext 含 discussion_topic / stage）。测试用例中的对象仅用于验证，不定义公共字段。
 
 ## 生成
 
@@ -22,7 +22,7 @@ build_hint_prompt(candidate, ctx) 返回 system、user。generate_hint(candidate
 
 ## 暂定评估方案（待团队确认）
 
-内部函数 _assess_responses 必须显式传入 ModelClient，未接入调度。暂按 HintLog.text 存放教师确认或编辑后的实际正文，不读取 original_text 草稿。独立评估 Prompt 对照实际问题、可选的 guidance_goal 和 expected_response，结合三条匿名发言原文判断。标签只作辅助。
+内部函数 _assess_responses 必须显式传入 ModelClient。调度器已通过 hint_generator.build_hint_client() 每轮构建并注入客户端，未配置 GCA_MODEL_BASE_URL 时生成标 failed、评估继续等待，配置就绪后模型链路自动接通。暂按 HintLog.text 存放教师确认或编辑后的实际正文，不读取 original_text 草稿。独立评估 Prompt 对照实际问题、可选的 guidance_goal 和 expected_response，结合三条匿名发言原文判断。标签只作辅助。
 
 模型给出简短理由、发言序号和原文片段。程序核验引用后映射回发言 ID，区分完整三条窗口和实际引用的子集。证据含混或缺正文时保留待判定，模型异常或引用不合法时抛出 ModelError，不触发追问。未满三条默认继续等待，只有调用方显式结束收集（final=True）才判 insufficient。
 
