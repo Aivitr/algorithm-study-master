@@ -69,7 +69,8 @@
                 engagementError: '',
                 engagementData: null,
                 engagementStudents: [],
-                engagementTarget: 'class',
+                engagementPersonal: false,
+                engagementTarget: '',
                 engagementRequestId: 0,
                 engagementLoadedKey: '',
             };
@@ -89,16 +90,31 @@
                 );
                 return found ? found.username : '';
             },
+            engagementWindowLabel() {
+                const windowData = this.engagementData && this.engagementData.window;
+                if (!windowData) return '';
+                const start = new Date(windowData.start);
+                const end = new Date(windowData.end);
+                if (start.toDateString() !== end.toDateString()) {
+                    return this.formatAuditTime(windowData.start) + ' – ' + this.formatAuditTime(windowData.end);
+                }
+                const clock = date => date.toLocaleTimeString('zh-CN', { hour12: false });
+                return clock(start) + ' – ' + clock(end);
+            },
+            engagementTags() {
+                const current = this.engagementCurrent;
+                if (!current || this.engagementDimension !== 'cognitive') return [];
+                const types = (current.analysis || {}).cognitive_types || [];
+                return Array.from(new Set(types.filter(Boolean)));
+            },
             engagementStatusHint() {
                 const current = this.engagementCurrent;
-                if (!current) return '暂无数据';
-                if (current.status === 'no_input') {
-                    return this.engagementDimension === 'cognitive'
-                        ? '该时段内没有这名学生的发言，暂无数据'
-                        : '该时段内没有这名学生的画面，暂无数据';
-                }
-                if (current.status === 'error') return '分析失败，可稍后点击刷新重试';
-                return '';
+                if (!current) return '';
+                if (current.status === 'error') return '本次分析失败，请稍后刷新。';
+                if (current.status !== 'no_input') return '';
+                return this.engagementDimension === 'cognitive'
+                    ? '这段时间没有可用于认知分析的发言。讨论后可刷新查看。'
+                    : '';
             },
             gcaMetricCards() {
                 const metrics = this.gcaDashboard && this.gcaDashboard.group_metrics || {};
@@ -796,18 +812,6 @@
                     ? { ...evidence, label: evidence.title, title: transcript.text }
                     : evidence;
             },
-            positionClassroomHintOverlay() {
-                const panel = this.$refs.classroomPlaceholderOverlay;
-                const anchor = this.$el.querySelector('[data-classroom-hint-anchor]');
-                if (!panel || !anchor || !panel.offsetParent) return;
-                const parent = panel.offsetParent.getBoundingClientRect();
-                const button = anchor.getBoundingClientRect();
-                const maxTop = Math.max(8, parent.height - panel.offsetHeight - 8);
-                const top = Math.min(maxTop, Math.max(8, button.top - parent.top));
-                const right = Math.max(8, parent.right - button.left + 8);
-                panel.style.setProperty('--hint-overlay-top', top + 'px');
-                panel.style.setProperty('--hint-overlay-right', right + 'px');
-            },
             openGroupAgentHintInbox() {
                 this.toggleClassroomPlaceholderPanel('课堂提示');
             },
@@ -910,12 +914,13 @@
             /** 三维投入（多模态）统一分析：force=true 重新请求，否则命中缓存直接复用。 */
             async loadMultimodalEngagement(force) {
                 if (!this.meetingId) return;
-                const scope = this.isTeacherRole && this.engagementTarget !== 'class' ? 'student' : 'class';
+                const scope = this.isTeacherRole && this.engagementPersonal && this.engagementTarget ? 'student' : 'class';
                 const username = scope === 'student' ? this.engagementTarget : '';
                 const key = `${this.meetingId}|${scope}|${username}`;
                 if (!force && this.engagementLoadedKey === key && this.engagementData) return;
                 if (this.engagementLoading && !force) return;
 
+                if (key !== this.engagementLoadedKey) this.engagementData = null;
                 const requestId = ++this.engagementRequestId;
                 this.engagementLoading = true;
                 this.engagementError = '';
@@ -935,7 +940,13 @@
                         this.engagementLoadedKey = key;
                         if (Array.isArray(response.data.students)) {
                             this.engagementStudents = response.data.students;
-                            if (!this.engagementTarget) this.engagementTarget = 'class';
+                            if (this.isTeacherRole && this.engagementPersonal && scope === 'class' && this.engagementStudents.length) {
+                                this.engagementTarget = this.engagementStudents[0].username;
+                                return this.loadMultimodalEngagement(true);
+                            }
+                            if (scope === 'student' && !this.engagementStudents.some(stu => stu.username === username)) {
+                                this.engagementStudents.unshift({ username, user_id: response.data.target?.user_id });
+                            }
                         }
                     } else {
                         this.engagementData = null;
@@ -949,6 +960,15 @@
                 } finally {
                     if (requestId === this.engagementRequestId) this.engagementLoading = false;
                 }
+            },
+            setEngagementScope(personal) {
+                if (this.engagementPersonal === personal) return;
+                this.engagementPersonal = personal;
+                if (personal && !this.engagementStudents.some(stu => stu.username === this.engagementTarget)) {
+                    this.engagementTarget = this.engagementStudents[0]?.username || '';
+                    if (!this.engagementTarget) return;
+                }
+                this.loadMultimodalEngagement(true);
             },
             refreshMultimodalEngagement() {
                 if (this.engagementLoading) return;
@@ -1278,14 +1298,19 @@
             },
             classroomPlaceholderPanel(panel) {
                 this.stopHintInboxPolling();
-                window.removeEventListener('resize', this.positionClassroomHintOverlay);
                 if (panel !== '课堂提示' || !this.isTeacherRole) return;
-                this.$nextTick(this.positionClassroomHintOverlay);
-                window.addEventListener('resize', this.positionClassroomHintOverlay);
                 this.loadHintInbox();
                 this.startHintInboxPolling();
             },
             meetingId() {
+                this.engagementRequestId++;
+                this.engagementLoading = false;
+                this.engagementData = null;
+                this.engagementStudents = [];
+                this.engagementPersonal = false;
+                this.engagementTarget = '';
+                this.engagementLoadedKey = '';
+                this.engagementError = '';
                 this.gcaLoaded = false;
                 this.groupAgentDraft = TEACHER_QUESTION;
                 this.groupAgentTurns = [];
@@ -1300,7 +1325,6 @@
             },
         },
         beforeDestroy() {
-            window.removeEventListener('resize', this.positionClassroomHintOverlay);
             this.stopHintInboxPolling();
         },
     };

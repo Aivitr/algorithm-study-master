@@ -12,8 +12,8 @@
     <script src="/static/vendor/agora/AgoraRTC_N-4.22.0.js"></script>
     <link href="/static/vendor/tailwind-2.2.19.min.css" rel="stylesheet">
     <link href="/static/vendor/fontawesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <link href="/static/css/app.css?v=classroom-rail-centered-1" rel="stylesheet">
-    <link href="/static/css/classroom-insights.css?v=engagement-overview-1" rel="stylesheet">
+    <link href="/static/css/app.css?v=classroom-teal-3" rel="stylesheet">
+    <link href="/static/css/classroom-insights.css?v=classroom-teal-3" rel="stylesheet">
 </head>
 <body class="text-gray-800 h-screen flex flex-col font-sans">
 
@@ -2877,48 +2877,51 @@
 
         <!-- 右侧功能面板 -->
         <nav class="classroom-panel-rail" aria-label="课堂工具">
-            <button type="button" class="classroom-panel-trigger" @click="toggleClassroomPanel"
-                    :class="{ 'is-active': !classroomPanelCollapsed && !classroomGroupPanel }"
-                    :aria-expanded="!classroomPanelCollapsed && !classroomGroupPanel" aria-controls="classroom-rightpanel">
-                <i class="fas fa-comments" aria-hidden="true"></i>
-                <span>课堂对话</span>
-            </button>
-            <button type="button" v-if="currentUser && currentUser.role === 'teacher'"
-                    @click="toggleClassroomGroupPanel"
-                    class="classroom-panel-trigger classroom-gca-trigger"
-                    :aria-expanded="!classroomPanelCollapsed && classroomGroupPanel" aria-controls="classroom-rightpanel"
-                    :class="{ 'has-stale-data': gcaDashboardStale, 'is-active': !classroomPanelCollapsed && classroomGroupPanel }"
-                    title="打开群体分析">
-                <i :class="gcaDashboardLoading ? 'fas fa-spinner fa-spin' : 'fas fa-project-diagram'"></i>
-                <span>协作分析</span>
-                <em v-if="gcaWarningCount() > 0" class="gca-fab-badge">{{ gcaWarningCount() }}</em>
-            </button>
-            <button v-for="tool in [{ title: '三维投入', icon: 'fas fa-layer-group' }, { title: '课堂提示', icon: 'fas fa-bell' }]"
-                    v-if="isTeacherRole || (currentUser && currentUser.role === 'student' && tool.title === '三维投入')"
-                    :key="tool.title" type="button" class="classroom-panel-trigger"
-                    :data-classroom-hint-anchor="tool.title === '课堂提示' ? 'true' : null"
-                    :class="{ 'is-active': classroomPlaceholderPanel === tool.title }"
-                    :aria-expanded="classroomPlaceholderPanel === tool.title"
-                    aria-controls="classroom-placeholder-panel"
-                    @click="toggleClassroomPlaceholderPanel(tool.title)">
-                <i :class="tool.icon" aria-hidden="true"></i>
-                <span>{{ tool.title }}</span>
-            </button>
-            <button v-if="currentUser && currentUser.role === 'student'" type="button"
-                    class="classroom-panel-trigger" :class="{ 'is-active': aiDrawerOpen }"
-                    :aria-expanded="aiDrawerOpen" aria-controls="classroom-ai-drawer"
-                    @click="toggleClassroomAIAssistant">
-                <i class="fas fa-robot" aria-hidden="true"></i>
-                <span>AI 助手</span>
-            </button>
-            <button v-if="isTeacherRole" type="button" class="classroom-panel-trigger disabled:opacity-50"
-                    @click="clusterViewpoints" :disabled="viewpointLoading">
-                <i :class="viewpointLoading ? 'fas fa-spinner fa-spin' : 'fas fa-vote-yea'" aria-hidden="true"></i>
-                <span>观点聚类投票</span>
-            </button>
+            <div class="classroom-tool-stack">
+                <button type="button" class="classroom-panel-trigger" @click="toggleClassroomPanel"
+                        :class="{ 'is-active': !classroomPanelCollapsed && !classroomGroupPanel }"
+                        :aria-expanded="!classroomPanelCollapsed && !classroomGroupPanel" aria-controls="classroom-rightpanel">
+                    <i class="fas fa-comments" aria-hidden="true"></i>
+                    <span>课堂对话</span>
+                </button>
+                <button type="button" v-if="currentUser && currentUser.role === 'teacher'"
+                        @click="toggleClassroomGroupPanel"
+                        class="classroom-panel-trigger classroom-gca-trigger"
+                        :aria-expanded="!classroomPanelCollapsed && classroomGroupPanel" aria-controls="classroom-rightpanel"
+                        :class="{ 'has-stale-data': gcaDashboardStale, 'is-active': !classroomPanelCollapsed && classroomGroupPanel }"
+                        title="打开群体分析">
+                    <i :class="gcaDashboardLoading ? 'fas fa-spinner fa-spin' : 'fas fa-project-diagram'"></i>
+                    <span>协作分析</span>
+                    <em v-if="gcaWarningCount() > 0" class="gca-fab-badge">{{ gcaWarningCount() }}</em>
+                </button>
+                <button v-for="tool in [{ title: '三维投入', icon: 'fas fa-layer-group' }, { title: '课堂提示', icon: 'fas fa-bell' }]"
+                        v-if="isTeacherRole || (currentUser && currentUser.role === 'student' && tool.title === '三维投入')"
+                        :key="tool.title" type="button" class="classroom-panel-trigger"
+                        :data-classroom-hint-anchor="tool.title === '课堂提示' ? 'true' : null"
+                        :class="{ 'is-active': classroomPlaceholderPanel === tool.title }"
+                        :aria-expanded="classroomPlaceholderPanel === tool.title"
+                        aria-controls="classroom-placeholder-panel"
+                        @click="toggleClassroomPlaceholderPanel(tool.title)">
+                    <i :class="tool.icon" aria-hidden="true"></i>
+                    <span>{{ tool.title }}</span>
+                </button>
+                <button v-if="currentUser && currentUser.role === 'student'" type="button"
+                        class="classroom-panel-trigger" :class="{ 'is-active': aiDrawerOpen }"
+                        :aria-expanded="aiDrawerOpen" aria-controls="classroom-ai-drawer"
+                        @click="toggleClassroomAIAssistant">
+                    <i class="fas fa-robot" aria-hidden="true"></i>
+                    <span>AI 助手</span>
+                </button>
+                <button v-if="isTeacherRole" type="button" class="classroom-panel-trigger disabled:opacity-50"
+                        title="观点聚类投票" @click="clusterViewpoints" :disabled="viewpointLoading">
+                    <i :class="viewpointLoading ? 'fas fa-spinner fa-spin' : 'fas fa-vote-yea'" aria-hidden="true"></i>
+                    <span>观点投票</span>
+                </button>
+            </div>
         </nav>
-        <section v-if="classroomPlaceholderPanel" id="classroom-placeholder-panel" ref="classroomPlaceholderOverlay"
-                 :class="{ 'classroom-hint-overlay': classroomPlaceholderPanel === '课堂提示' }"
+        <section v-if="classroomPlaceholderPanel" id="classroom-placeholder-panel"
+                 :class="{ 'classroom-hint-overlay': classroomPlaceholderPanel === '课堂提示',
+                           'engagement-overlay': classroomPlaceholderPanel === '三维投入' }"
                  class="classroom-rightpanel classroom-panel-overlay flex flex-col"
                  :aria-label="classroomPlaceholderPanel">
             <header v-if="classroomPlaceholderPanel !== '课堂提示'" class="p-3 classroom-tabbar classroom-overlay-tabs">
@@ -2933,57 +2936,59 @@
                     <i class="fas fa-times" aria-hidden="true"></i>
                 </button>
             </header>
-            <!-- 三维投入（多模态）：指标 + 简单概括 -->
-            <div v-if="classroomPlaceholderPanel === '三维投入'" class="classroom-engagement-body p-3">
-                <div class="classroom-engagement-toolbar">
-                    <label v-if="isTeacherRole" class="classroom-engagement-scope">
-                        <span>范围</span>
-                        <select v-model="engagementTarget" @change="onEngagementTargetChange">
-                            <option value="class">全班</option>
-                            <option v-for="stu in engagementStudents" :key="'eng-' + stu.user_id" :value="stu.username">
-                                个人：{{ stu.username }}
-                            </option>
-                        </select>
-                    </label>
-                    <span v-else class="classroom-engagement-scope-note">仅显示我的三维投入</span>
-                    <button type="button" class="classroom-engagement-refresh" :disabled="engagementLoading"
-                            title="重新分析三个维度" @click="refreshMultimodalEngagement">
-                        <i class="fas" :class="engagementLoading ? 'fa-spinner fa-spin' : 'fa-sync-alt'"></i>
+            <div v-if="classroomPlaceholderPanel === '三维投入'" class="classroom-engagement-body">
+                <div class="eng-scope">
+                    <div v-if="isTeacherRole" class="eng-switch" role="group" aria-label="查看范围">
+                        <button type="button" :aria-pressed="!engagementPersonal" @click="setEngagementScope(false)">
+                            <i class="fas fa-users" aria-hidden="true"></i>全班
+                        </button>
+                        <button type="button" :aria-pressed="engagementPersonal" @click="setEngagementScope(true)">
+                            <i class="fas fa-user" aria-hidden="true"></i>个人
+                        </button>
+                    </div>
+                    <strong v-else>我的投入</strong>
+                    <button type="button" :disabled="engagementLoading" @click="refreshMultimodalEngagement">
+                        <i class="fas" :class="engagementLoading ? 'fa-spinner fa-spin' : 'fa-sync-alt'" aria-hidden="true"></i>
+                        {{ engagementLoading ? '分析中' : '刷新' }}
                     </button>
                 </div>
-
-                <div v-if="engagementLoading && !engagementData" class="classroom-engagement-state">
-                    <i class="fas fa-spinner fa-spin"></i><span>分析中…</span>
-                </div>
-                <div v-else-if="engagementError" class="classroom-engagement-state is-error">
-                    <i class="fas fa-circle-exclamation"></i><span>分析失败：{{ engagementError }}</span>
-                </div>
+                <select v-if="isTeacherRole && engagementPersonal && engagementStudents.length"
+                        class="eng-student" aria-label="选择学生" v-model="engagementTarget" @change="onEngagementTargetChange">
+                    <option v-for="stu in engagementStudents" :key="stu.user_id" :value="stu.username">{{ stu.username }}</option>
+                </select>
+                <p v-if="isTeacherRole && engagementPersonal && !engagementTarget" class="eng-notice" role="status">
+                    {{ engagementLoading ? '正在获取学生名单…' : (engagementError || '暂无可选学生。学生发言或有画面记录后，请点击刷新。') }}
+                </p>
+                <p v-else-if="engagementLoading && !engagementData" role="status" class="eng-notice">正在分析最近 60 秒的课堂记录…</p>
+                <p v-else-if="engagementError" role="alert" class="eng-notice">{{ engagementError }}，请稍后刷新。</p>
                 <template v-else-if="engagementCurrent">
-                    <div v-if="engagementCurrent.summary || engagementStatusHint" class="classroom-engagement-overview">
-                        <span class="classroom-engagement-overview-icon" aria-hidden="true">
-                            <i class="fas" :class="engagementStatusHint ? 'fa-circle-info' : 'fa-chart-line'"></i>
-                        </span>
-                        <div>
-                            <h4>{{ engagementStatusHint ? '分析状态' : '投入概览' }}</h4>
-                            <p v-if="engagementStatusHint" class="classroom-engagement-summary">{{ engagementCurrent.status === 'no_input' && engagementData.scope === 'class' ? '本时段缺少该维度所需的课堂素材。' : engagementStatusHint }}</p>
-                            <p v-if="engagementCurrent.summary" class="classroom-engagement-summary">{{ engagementCurrent.summary }}</p>
-                        </div>
+                    <div class="eng-window">
+                        <span>观察时段 · {{ engagementData.window.seconds }} 秒</span>
+                        <time :title="formatAuditTime(engagementData.window.start)">{{ engagementWindowLabel }}</time>
                     </div>
-                    <div v-if="engagementCurrent.metrics && engagementCurrent.metrics.length" class="classroom-engagement-metrics">
-                        <div v-for="m in engagementCurrent.metrics" :key="'em-' + m.label"
-                             class="classroom-engagement-metric">
-                            <span class="metric-label">{{ m.label }}</span>
-                            <span class="metric-value">{{ m.value }}</span>
+                    <dl v-if="engagementCurrent.metrics.length" class="eng-values">
+                        <div v-for="metric in engagementCurrent.metrics" :key="metric.label">
+                            <dt>{{ metric.label }}</dt>
+                            <dd>{{ metric.value }}</dd>
                         </div>
+                    </dl>
+                    <div v-if="engagementTags.length" class="eng-tags">
+                        <span v-for="tag in engagementTags" :key="tag">{{ tag }}</span>
                     </div>
-                    <footer class="classroom-engagement-meta">
-                        <span>观察时段 {{ formatAuditTime(engagementData.window.start) }} – {{ formatAuditTime(engagementData.window.end) }}</span>
-                        <span>画面 {{ engagementData.inputs.frames }} 张 · 发言 {{ engagementData.inputs.utterances }} 条</span>
-                    </footer>
+                    <template v-if="engagementData.scope === 'class'">
+                        <p v-if="engagementData.analyzed" class="eng-coverage">本次纳入 {{ engagementData.analyzed }} 名学生</p>
+                        <p v-if="engagementStatusHint" class="eng-notice" role="status">{{ engagementStatusHint }}</p>
+                    </template>
+                    <section class="eng-reading" aria-live="polite">
+                        <h4><i class="fas fa-align-left" aria-hidden="true"></i>{{ engagementData.scope === 'class' ? '全班情况概览' : '个人情况概览' }}</h4>
+                        <!-- 全班概览预留，避免把拼接的个人观察当作班级总结。 -->
+                        <template v-if="engagementData.scope !== 'class'">
+                            <p v-if="engagementCurrent.summary" class="eng-copy">{{ engagementCurrent.summary }}</p>
+                            <p v-else class="eng-notice">{{ engagementStatusHint || '本时段暂无可用概览。' }}</p>
+                        </template>
+                    </section>
                 </template>
-                <div v-else class="classroom-engagement-state">
-                    <i class="fas fa-inbox"></i><span>暂无数据</span>
-                </div>
+                <p v-else class="eng-notice">暂无分析结果，请点击刷新。</p>
             </div>
             <!-- 待发送提示：服务端每 30 秒生成候选，教师确认后才下发 -->
             <div v-if="classroomPlaceholderPanel === '课堂提示' && isTeacherRole" class="classroom-hint-inbox p-3">
@@ -3223,9 +3228,7 @@
                         <i class="fas fa-times" aria-hidden="true"></i>
                     </button>
                     <div class="insight-hero-main">
-                        <p class="insight-hero-kicker"><i class="fas fa-users-viewfinder mr-1"></i>本课整体</p>
                         <h3 class="insight-hero-title">群体协作洞察</h3>
-                        <p class="insight-hero-sub">一屏结论 · 只给可执行的干预动作</p>
                         <button type="button" class="insight-primary-btn mt-2"
                                 @click="openGcaDashboard()">查看 GCA 整体面板</button>
                     </div>
@@ -3550,7 +3553,7 @@
     </transition>
 </script>
 
-<script src="/static/js/classroom-insights.js?v=student-rail-1"></script>
+<script src="/static/js/classroom-insights.js?v=hint-centered-6"></script>
 <script src="/static/js/app.js?v=student-rail-1"></script>
 </body>
 </html>
