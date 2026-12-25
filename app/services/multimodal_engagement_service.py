@@ -507,7 +507,7 @@ def _aggregate(
             label = str(success.get("analysis", {}).get("emotion_label") or "")
             if label:
                 counts[label] = counts.get(label, 0) + 1
-        dominant = max(counts, key=counts.get) if counts else ""
+        dominant = max(counts, key=counts.__getitem__) if counts else ""
         metrics = [{"label": "主导情绪", "value": EMOTION_LABELS_ZH.get(dominant, dominant or "—")}]
         summary = _unique_join(success.get("summary", "") for success in successes)[:400]
         analysis = {"emotion_distribution": counts}
