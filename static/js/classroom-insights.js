@@ -64,9 +64,42 @@
                 quizLoading: false,
                 quizError: '',
                 reportGenerating: false,
+                // 三维投入（多模态）面板
+                engagementLoading: false,
+                engagementError: '',
+                engagementData: null,
+                engagementStudents: [],
+                engagementTarget: 'class',
+                engagementRequestId: 0,
+                engagementLoadedKey: '',
             };
         },
         computed: {
+            engagementDimension() {
+                return ['behavioral', 'emotional', 'cognitive'][this.classroomEngagementTab] || 'behavioral';
+            },
+            engagementCurrent() {
+                const data = this.engagementData;
+                if (!data || !data.dimensions) return null;
+                return data.dimensions[this.engagementDimension] || null;
+            },
+            engagementTargetName() {
+                const found = (this.engagementStudents || []).find(
+                    (item) => String(item.username) === String(this.engagementTarget)
+                );
+                return found ? found.username : '';
+            },
+            engagementStatusHint() {
+                const current = this.engagementCurrent;
+                if (!current) return '暂无数据';
+                if (current.status === 'no_input') {
+                    return this.engagementDimension === 'cognitive'
+                        ? '该时段内没有这名学生的发言，暂无数据'
+                        : '该时段内没有这名学生的画面，暂无数据';
+                }
+                if (current.status === 'error') return '分析失败，可稍后点击刷新重试';
+                return '';
+            },
             gcaMetricCards() {
                 const metrics = this.gcaDashboard && this.gcaDashboard.group_metrics || {};
                 return METRICS.map((metric) => {
@@ -873,6 +906,56 @@
                 return Number.isNaN(date.getTime())
                     ? String(value)
                     : date.toLocaleString('zh-CN', { hour12: false });
+            },
+            /** 三维投入（多模态）统一分析：force=true 重新请求，否则命中缓存直接复用。 */
+            async loadMultimodalEngagement(force) {
+                if (!this.meetingId) return;
+                const scope = this.isTeacherRole && this.engagementTarget !== 'class' ? 'student' : 'class';
+                const username = scope === 'student' ? this.engagementTarget : '';
+                const key = `${this.meetingId}|${scope}|${username}`;
+                if (!force && this.engagementLoadedKey === key && this.engagementData) return;
+                if (this.engagementLoading && !force) return;
+
+                const requestId = ++this.engagementRequestId;
+                this.engagementLoading = true;
+                this.engagementError = '';
+                const params = { window_seconds: 60 };
+                if (this.isTeacherRole) {
+                    params.scope = scope;
+                    if (scope === 'student') params.username = username;
+                }
+                try {
+                    const response = await axios.get(
+                        `/api/engagement/${this.meetingId}/multimodal`,
+                        { params }
+                    );
+                    if (requestId !== this.engagementRequestId) return;
+                    if (response.data && response.data.dimensions) {
+                        this.engagementData = response.data;
+                        this.engagementLoadedKey = key;
+                        if (Array.isArray(response.data.students)) {
+                            this.engagementStudents = response.data.students;
+                            if (!this.engagementTarget) this.engagementTarget = 'class';
+                        }
+                    } else {
+                        this.engagementData = null;
+                        this.engagementError = (response.data && response.data.message) || '分析失败';
+                    }
+                } catch (error) {
+                    if (requestId !== this.engagementRequestId) return;
+                    this.engagementData = null;
+                    this.engagementError =
+                        error.response?.data?.detail || error.message || '三维投入分析失败';
+                } finally {
+                    if (requestId === this.engagementRequestId) this.engagementLoading = false;
+                }
+            },
+            refreshMultimodalEngagement() {
+                if (this.engagementLoading) return;
+                this.loadMultimodalEngagement(true);
+            },
+            onEngagementTargetChange() {
+                this.loadMultimodalEngagement(true);
             },
             /** 教师：待发送提示与最近发送记录。 */
             async loadHintInbox() {

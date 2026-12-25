@@ -13,7 +13,7 @@
     <link href="/static/vendor/tailwind-2.2.19.min.css" rel="stylesheet">
     <link href="/static/vendor/fontawesome/6.0.0/css/all.min.css" rel="stylesheet">
     <link href="/static/css/app.css?v=classroom-rail-centered-1" rel="stylesheet">
-    <link href="/static/css/classroom-insights.css?v=student-rail-1" rel="stylesheet">
+    <link href="/static/css/classroom-insights.css?v=engagement-overview-1" rel="stylesheet">
 </head>
 <body class="text-gray-800 h-screen flex flex-col font-sans">
 
@@ -2933,6 +2933,58 @@
                     <i class="fas fa-times" aria-hidden="true"></i>
                 </button>
             </header>
+            <!-- 三维投入（多模态）：指标 + 简单概括 -->
+            <div v-if="classroomPlaceholderPanel === '三维投入'" class="classroom-engagement-body p-3">
+                <div class="classroom-engagement-toolbar">
+                    <label v-if="isTeacherRole" class="classroom-engagement-scope">
+                        <span>范围</span>
+                        <select v-model="engagementTarget" @change="onEngagementTargetChange">
+                            <option value="class">全班</option>
+                            <option v-for="stu in engagementStudents" :key="'eng-' + stu.user_id" :value="stu.username">
+                                个人：{{ stu.username }}
+                            </option>
+                        </select>
+                    </label>
+                    <span v-else class="classroom-engagement-scope-note">仅显示我的三维投入</span>
+                    <button type="button" class="classroom-engagement-refresh" :disabled="engagementLoading"
+                            title="重新分析三个维度" @click="refreshMultimodalEngagement">
+                        <i class="fas" :class="engagementLoading ? 'fa-spinner fa-spin' : 'fa-sync-alt'"></i>
+                    </button>
+                </div>
+
+                <div v-if="engagementLoading && !engagementData" class="classroom-engagement-state">
+                    <i class="fas fa-spinner fa-spin"></i><span>分析中…</span>
+                </div>
+                <div v-else-if="engagementError" class="classroom-engagement-state is-error">
+                    <i class="fas fa-circle-exclamation"></i><span>分析失败：{{ engagementError }}</span>
+                </div>
+                <template v-else-if="engagementCurrent">
+                    <div v-if="engagementCurrent.summary || engagementStatusHint" class="classroom-engagement-overview">
+                        <span class="classroom-engagement-overview-icon" aria-hidden="true">
+                            <i class="fas" :class="engagementStatusHint ? 'fa-circle-info' : 'fa-chart-line'"></i>
+                        </span>
+                        <div>
+                            <h4>{{ engagementStatusHint ? '分析状态' : '投入概览' }}</h4>
+                            <p v-if="engagementStatusHint" class="classroom-engagement-summary">{{ engagementCurrent.status === 'no_input' && engagementData.scope === 'class' ? '本时段缺少该维度所需的课堂素材。' : engagementStatusHint }}</p>
+                            <p v-if="engagementCurrent.summary" class="classroom-engagement-summary">{{ engagementCurrent.summary }}</p>
+                        </div>
+                    </div>
+                    <div v-if="engagementCurrent.metrics && engagementCurrent.metrics.length" class="classroom-engagement-metrics">
+                        <div v-for="m in engagementCurrent.metrics" :key="'em-' + m.label"
+                             class="classroom-engagement-metric">
+                            <span class="metric-label">{{ m.label }}</span>
+                            <span class="metric-value">{{ m.value }}</span>
+                        </div>
+                    </div>
+                    <footer class="classroom-engagement-meta">
+                        <span>观察时段 {{ formatAuditTime(engagementData.window.start) }} – {{ formatAuditTime(engagementData.window.end) }}</span>
+                        <span>画面 {{ engagementData.inputs.frames }} 张 · 发言 {{ engagementData.inputs.utterances }} 条</span>
+                    </footer>
+                </template>
+                <div v-else class="classroom-engagement-state">
+                    <i class="fas fa-inbox"></i><span>暂无数据</span>
+                </div>
+            </div>
             <!-- 待发送提示：服务端每 30 秒生成候选，教师确认后才下发 -->
             <div v-if="classroomPlaceholderPanel === '课堂提示' && isTeacherRole" class="classroom-hint-inbox p-3">
                 <div class="flex items-center justify-between mb-2">
