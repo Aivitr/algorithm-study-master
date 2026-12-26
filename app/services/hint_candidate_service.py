@@ -235,6 +235,7 @@ def evaluate_hint_candidates(
         "status": "success",
         "meeting_id": meeting_id,
         "now_second": now,
+        "context": context,
         "candidate_count": len(candidate_dicts),
         "online_member_count": len(context.online_students),
         "candidates": candidate_dicts,
@@ -293,9 +294,18 @@ def _generate_suggestion(
 
 
 def generate_pending_hints(
-    db: Session, meeting_id: int, *, kinds: set[str] | None = None
+    db: Session, meeting_id: int, *, kinds: set[str] | None = None, client=None
 ) -> list[dict]:
-    """评估并生成待教师确认的提示；不发送。"""
+    """评估并生成待教师确认的提示；不发送。
+
+    生成走新链路：reserve_hint → generate_hint → complete_hint（生成失败标记 failed）。
+    旧 LLM 路径 _generate_suggestion / create_pending_hint 保留给 store_agent_hints。
+    """
+    # 局部 import 避免 hint_candidate_service ↔ hint_repository 循环依赖。
+    from app.services.hint_generator import generate_hint
+    from app.services.hint_repository import complete_hint, reserve_hint
+    from gca_engine.engagement.multimodal.client import ModelError
+
     evaluation = evaluate_hint_candidates(meeting_id, db)
     if evaluation["status"] != "success":
         return []
@@ -303,67 +313,33 @@ def generate_pending_hints(
     if meeting is None:
         return []
 
+    context = evaluation["context"]
     candidates = [
         item for item in evaluation["candidates"] if kinds is None or item["hint_type"] in kinds
     ]
-    candidates = filter_duplicate_hints(db, meeting_id, candidates)
-    if not candidates:
-        return []
-    pending_count = (
-        db.query(HintLog.id)
-        .filter(HintLog.meeting_id == meeting_id, HintLog.status == "candidate")
-        .count()
-    )
-    if pending_count >= MAX_PENDING_HINTS:
-        return []
-
-    base_ids = [f"T#{t.id}" for t in _recent_transcripts(db, meeting_id)]
-    base_ids.append(f"M:{meeting_id}")
-
-    discussion_context = _recent_context(db, meeting_id)
     pending: list[dict] = []
-    latency_total = 0
-    prompt_tokens = 0
-    completion_tokens = 0
-    model = "llm"
-    error: str | None = None
-
     for candidate in candidates:
-        hint_context = f"触发原因：{candidate['trigger_reason']}\n证据：{candidate['evidence']}"
-        target_type = "quiet" if candidate["target_type"] == "student" else "group"
-        text, model, usage, latency_ms, call_error = _generate_suggestion(
-            meeting, discussion_context, target_type, hint_context
-        )
-        latency_total += latency_ms
-        prompt_tokens += int(usage.get("prompt_tokens") or 0)
-        completion_tokens += int(usage.get("completion_tokens") or 0)
-        error = error or call_error
-        hint_id = create_pending_hint(
-            db,
-            meeting_id=meeting_id,
-            candidate=candidate,
-            text=text,
-            created_by=int(meeting.teacher_id),
-            model=model,
-            evidence_ids=base_ids,
-        )
-        if hint_id is None:
+        key = reserve_hint(db, candidate)
+        if key is None:
+            continue  # 冷却 / 占位 / 配额 / 去重兜底：跳过
+        try:
+            out = generate_hint(candidate, context, client=client)
+        except ModelError:
+            complete_hint(db, key, None)  # 生成失败：标记 failed
             continue
-        pending.append({"hint_id": hint_id, **candidate, "text": text})
+        if not complete_hint(db, key, out):
+            continue
+        pending.append({"hint_id": key, **candidate, "text": out.hint_content})
 
     record_run(
         db,
         meeting_id=meeting_id,
         kind="hint_llm",
-        source=model,
-        status="success" if model == "llm" else "fallback",
-        model="deepseek-chat" if model == "llm" else "template",
+        source="multimodal",
+        status="success",
+        model="hint-multimodal",
         version=PROMPT_VERSION,
-        latency_ms=latency_total,
-        prompt_tokens=prompt_tokens or None,
-        completion_tokens=completion_tokens or None,
         result={"pending": len(pending)},
-        error=error,
     )
     return pending
 
