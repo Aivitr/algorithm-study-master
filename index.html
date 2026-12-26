@@ -3023,9 +3023,27 @@
                                 <p class="text-[9px] text-gray-400 mt-0.5">
                                     {{ hintTargetLabel(item) }} · {{ item.trigger_reason }}
                                 </p>
+                                <p v-if="item.round_number > 1" class="text-[9px] text-gray-400 mt-0.5">
+                                    第 {{ item.round_number }} 轮追问
+                                </p>
+                                <p v-if="item.guidance_goal" class="text-[9px] text-gray-500 mt-0.5">
+                                    引导目标：{{ item.guidance_goal }}
+                                </p>
+                                <p v-if="item.expected_response" class="text-[9px] text-gray-500 mt-0.5">
+                                    期望回应：{{ item.expected_response }}
+                                </p>
+                                <p v-if="item.original_text" class="text-[9px] text-gray-400 mt-0.5">
+                                    原文：{{ item.original_text }}
+                                </p>
+                                <p v-if="item.expires_at" class="text-[9px] text-gray-400 mt-0.5">
+                                    有效期至 {{ item.expires_at }}
+                                </p>
                             </div>
                             <span class="insight-status-chip">{{ hintTypeLabel(item) }}</span>
                         </div>
+                        <textarea v-model="hintEditDrafts[item.id]" rows="2"
+                                  class="w-full text-[11px] rounded-lg border border-gray-200 p-2 mt-2"
+                                  placeholder="可改写后再发送（留空则按原文发送）"></textarea>
                         <div class="flex gap-1 mt-2">
                             <button type="button" class="insight-secondary-btn flex-1"
                                     :disabled="hintBusy[item.id]" @click="ignoreHint(item)">
@@ -3043,7 +3061,10 @@
                     <div v-for="item in hintHistory.slice(0, 5)" :key="'hint-h-' + item.id"
                          class="flex items-center justify-between gap-2 text-[10px] text-gray-500">
                         <span class="min-w-0 truncate">{{ item.text }}</span>
-                        <span class="shrink-0">{{ item.status === 'ignored' ? '已忽略' : hintResponseLabel(item.response) }}</span>
+                        <span class="shrink-0" :title="item.evaluation_reason || ''">
+                            {{ item.status === 'ignored' ? '已忽略' : hintResponseLabel(item.response) }}
+                            <template v-if="item.evaluation_status"> · {{ hintEvaluationLabel(item.evaluation_status) }}</template>
+                        </span>
                     </div>
                 </div>
             </div>

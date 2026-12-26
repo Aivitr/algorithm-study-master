@@ -58,6 +58,7 @@
                 hintInboxError: '',
                 hintBusy: {},
                 hintPollTimer: null,
+                hintEditDrafts: {},
                 agentLastRunAt: '',
                 evidenceOpen: {},
                 quizHistory: null,
@@ -991,8 +992,13 @@
                     const logs = response.data.logs || [];
                     this.hintInbox = logs.filter(item => item.status === 'candidate');
                     this.hintHistory = logs.filter(
-                        item => item.status === 'sent' || item.status === 'ignored'
+                        item => ['sent', 'ignored', 'failed', 'expired'].includes(item.status)
                     );
+                    this.hintInbox.forEach(item => {
+                        if (!(item.id in this.hintEditDrafts)) {
+                            this.$set(this.hintEditDrafts, item.id, '');
+                        }
+                    });
                 } catch (error) {
                     this.hintInboxError =
                         error.response?.data?.detail || error.message || '提示列表加载失败';
@@ -1012,9 +1018,14 @@
             },
             async sendHint(item) {
                 if (!item || this.hintBusy[item.id]) return;
+                const edit = (this.hintEditDrafts[item.id] || '').trim();
                 this.$set(this.hintBusy, item.id, true);
                 try {
-                    await axios.post(`/api/hint-logs/${item.id}/send`);
+                    await axios.post(
+                        `/api/hint-logs/${item.id}/send`,
+                        edit ? { teacher_edit: edit } : {}
+                    );
+                    this.$delete(this.hintEditDrafts, item.id);
                     await this.loadHintInbox();
                 } catch (error) {
                     await this.showAlert(
@@ -1051,6 +1062,9 @@
                 const map = {
                     low_participation: '低参与',
                     discussion_stall: '讨论停滞',
+                    off_topic: '偏题',
+                    no_interaction: '互动不足',
+                    cognitive_deepening: '认知深化',
                 };
                 return map[item.hint_type] || '建议';
             },
@@ -1061,6 +1075,16 @@
                     dismissed: '已忽略',
                 };
                 return map[value] || '等待回应';
+            },
+            hintEvaluationLabel(value) {
+                const map = {
+                    resolved: '已达成',
+                    partial: '部分达成',
+                    unresolved: '未达成',
+                    insufficient: '证据不足',
+                    not_required: '无需评估',
+                };
+                return map[value] || value || '';
             },
             _describeEvidence(ref, transcripts = this.agentTranscriptMap) {
                 const value = String(ref || '');
