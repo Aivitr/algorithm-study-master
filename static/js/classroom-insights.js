@@ -58,15 +58,65 @@
                 hintInboxError: '',
                 hintBusy: {},
                 hintPollTimer: null,
+                hintEditDrafts: {},
                 agentLastRunAt: '',
                 evidenceOpen: {},
                 quizHistory: null,
                 quizLoading: false,
                 quizError: '',
                 reportGenerating: false,
+                // 三维投入（多模态）面板
+                engagementLoading: false,
+                engagementError: '',
+                engagementData: null,
+                engagementStudents: [],
+                engagementPersonal: false,
+                engagementTarget: '',
+                engagementRequestId: 0,
+                engagementLoadedKey: '',
             };
         },
         computed: {
+            engagementDimension() {
+                return ['behavioral', 'emotional', 'cognitive'][this.classroomEngagementTab] || 'behavioral';
+            },
+            engagementCurrent() {
+                const data = this.engagementData;
+                if (!data || !data.dimensions) return null;
+                return data.dimensions[this.engagementDimension] || null;
+            },
+            engagementTargetName() {
+                const found = (this.engagementStudents || []).find(
+                    (item) => String(item.username) === String(this.engagementTarget)
+                );
+                return found ? found.username : '';
+            },
+            engagementWindowLabel() {
+                const windowData = this.engagementData && this.engagementData.window;
+                if (!windowData) return '';
+                const start = new Date(windowData.start);
+                const end = new Date(windowData.end);
+                if (start.toDateString() !== end.toDateString()) {
+                    return this.formatAuditTime(windowData.start) + ' – ' + this.formatAuditTime(windowData.end);
+                }
+                const clock = date => date.toLocaleTimeString('zh-CN', { hour12: false });
+                return clock(start) + ' – ' + clock(end);
+            },
+            engagementTags() {
+                const current = this.engagementCurrent;
+                if (!current || this.engagementDimension !== 'cognitive') return [];
+                const types = (current.analysis || {}).cognitive_types || [];
+                return Array.from(new Set(types.filter(Boolean)));
+            },
+            engagementStatusHint() {
+                const current = this.engagementCurrent;
+                if (!current) return '';
+                if (current.status === 'error') return '本次分析失败，请稍后刷新。';
+                if (current.status !== 'no_input') return '';
+                return this.engagementDimension === 'cognitive'
+                    ? '这段时间没有可用于认知分析的发言。讨论后可刷新查看。'
+                    : '';
+            },
             gcaMetricCards() {
                 const metrics = this.gcaDashboard && this.gcaDashboard.group_metrics || {};
                 return METRICS.map((metric) => {
@@ -763,18 +813,6 @@
                     ? { ...evidence, label: evidence.title, title: transcript.text }
                     : evidence;
             },
-            positionClassroomHintOverlay() {
-                const panel = this.$refs.classroomPlaceholderOverlay;
-                const anchor = this.$el.querySelector('[data-classroom-hint-anchor]');
-                if (!panel || !anchor || !panel.offsetParent) return;
-                const parent = panel.offsetParent.getBoundingClientRect();
-                const button = anchor.getBoundingClientRect();
-                const maxTop = Math.max(8, parent.height - panel.offsetHeight - 8);
-                const top = Math.min(maxTop, Math.max(8, button.top - parent.top));
-                const right = Math.max(8, parent.right - button.left + 8);
-                panel.style.setProperty('--hint-overlay-top', top + 'px');
-                panel.style.setProperty('--hint-overlay-right', right + 'px');
-            },
             openGroupAgentHintInbox() {
                 this.toggleClassroomPlaceholderPanel('课堂提示');
             },
@@ -874,6 +912,72 @@
                     ? String(value)
                     : date.toLocaleString('zh-CN', { hour12: false });
             },
+            /** 三维投入（多模态）统一分析：force=true 重新请求，否则命中缓存直接复用。 */
+            async loadMultimodalEngagement(force) {
+                if (!this.meetingId) return;
+                const scope = this.isTeacherRole && this.engagementPersonal && this.engagementTarget ? 'student' : 'class';
+                const username = scope === 'student' ? this.engagementTarget : '';
+                const key = `${this.meetingId}|${scope}|${username}`;
+                if (!force && this.engagementLoadedKey === key && this.engagementData) return;
+                if (this.engagementLoading && !force) return;
+
+                if (key !== this.engagementLoadedKey) this.engagementData = null;
+                const requestId = ++this.engagementRequestId;
+                this.engagementLoading = true;
+                this.engagementError = '';
+                const params = { window_seconds: 60 };
+                if (this.isTeacherRole) {
+                    params.scope = scope;
+                    if (scope === 'student') params.username = username;
+                }
+                try {
+                    const response = await axios.get(
+                        `/api/engagement/${this.meetingId}/multimodal`,
+                        { params }
+                    );
+                    if (requestId !== this.engagementRequestId) return;
+                    if (response.data && response.data.dimensions) {
+                        this.engagementData = response.data;
+                        this.engagementLoadedKey = key;
+                        if (Array.isArray(response.data.students)) {
+                            this.engagementStudents = response.data.students;
+                            if (this.isTeacherRole && this.engagementPersonal && scope === 'class' && this.engagementStudents.length) {
+                                this.engagementTarget = this.engagementStudents[0].username;
+                                return this.loadMultimodalEngagement(true);
+                            }
+                            if (scope === 'student' && !this.engagementStudents.some(stu => stu.username === username)) {
+                                this.engagementStudents.unshift({ username, user_id: response.data.target?.user_id });
+                            }
+                        }
+                    } else {
+                        this.engagementData = null;
+                        this.engagementError = (response.data && response.data.message) || '分析失败';
+                    }
+                } catch (error) {
+                    if (requestId !== this.engagementRequestId) return;
+                    this.engagementData = null;
+                    this.engagementError =
+                        error.response?.data?.detail || error.message || '三维投入分析失败';
+                } finally {
+                    if (requestId === this.engagementRequestId) this.engagementLoading = false;
+                }
+            },
+            setEngagementScope(personal) {
+                if (this.engagementPersonal === personal) return;
+                this.engagementPersonal = personal;
+                if (personal && !this.engagementStudents.some(stu => stu.username === this.engagementTarget)) {
+                    this.engagementTarget = this.engagementStudents[0]?.username || '';
+                    if (!this.engagementTarget) return;
+                }
+                this.loadMultimodalEngagement(true);
+            },
+            refreshMultimodalEngagement() {
+                if (this.engagementLoading) return;
+                this.loadMultimodalEngagement(true);
+            },
+            onEngagementTargetChange() {
+                this.loadMultimodalEngagement(true);
+            },
             /** 教师：待发送提示与最近发送记录。 */
             async loadHintInbox() {
                 if (!this.isTeacherRole || !this.meetingId || this.hintInboxLoading) return;
@@ -888,8 +992,13 @@
                     const logs = response.data.logs || [];
                     this.hintInbox = logs.filter(item => item.status === 'candidate');
                     this.hintHistory = logs.filter(
-                        item => item.status === 'sent' || item.status === 'ignored'
+                        item => ['sent', 'ignored', 'failed', 'expired'].includes(item.status)
                     );
+                    this.hintInbox.forEach(item => {
+                        if (!(item.id in this.hintEditDrafts)) {
+                            this.$set(this.hintEditDrafts, item.id, '');
+                        }
+                    });
                 } catch (error) {
                     this.hintInboxError =
                         error.response?.data?.detail || error.message || '提示列表加载失败';
@@ -909,9 +1018,14 @@
             },
             async sendHint(item) {
                 if (!item || this.hintBusy[item.id]) return;
+                const edit = (this.hintEditDrafts[item.id] || '').trim();
                 this.$set(this.hintBusy, item.id, true);
                 try {
-                    await axios.post(`/api/hint-logs/${item.id}/send`);
+                    await axios.post(
+                        `/api/hint-logs/${item.id}/send`,
+                        edit ? { teacher_edit: edit } : {}
+                    );
+                    this.$delete(this.hintEditDrafts, item.id);
                     await this.loadHintInbox();
                 } catch (error) {
                     await this.showAlert(
@@ -948,6 +1062,9 @@
                 const map = {
                     low_participation: '低参与',
                     discussion_stall: '讨论停滞',
+                    off_topic: '偏题',
+                    no_interaction: '互动不足',
+                    cognitive_deepening: '认知深化',
                 };
                 return map[item.hint_type] || '建议';
             },
@@ -958,6 +1075,16 @@
                     dismissed: '已忽略',
                 };
                 return map[value] || '等待回应';
+            },
+            hintEvaluationLabel(value) {
+                const map = {
+                    resolved: '已达成',
+                    partial: '部分达成',
+                    unresolved: '未达成',
+                    insufficient: '证据不足',
+                    not_required: '无需评估',
+                };
+                return map[value] || value || '';
             },
             _describeEvidence(ref, transcripts = this.agentTranscriptMap) {
                 const value = String(ref || '');
@@ -1195,14 +1322,19 @@
             },
             classroomPlaceholderPanel(panel) {
                 this.stopHintInboxPolling();
-                window.removeEventListener('resize', this.positionClassroomHintOverlay);
                 if (panel !== '课堂提示' || !this.isTeacherRole) return;
-                this.$nextTick(this.positionClassroomHintOverlay);
-                window.addEventListener('resize', this.positionClassroomHintOverlay);
                 this.loadHintInbox();
                 this.startHintInboxPolling();
             },
             meetingId() {
+                this.engagementRequestId++;
+                this.engagementLoading = false;
+                this.engagementData = null;
+                this.engagementStudents = [];
+                this.engagementPersonal = false;
+                this.engagementTarget = '';
+                this.engagementLoadedKey = '';
+                this.engagementError = '';
                 this.gcaLoaded = false;
                 this.groupAgentDraft = TEACHER_QUESTION;
                 this.groupAgentTurns = [];
@@ -1217,7 +1349,6 @@
             },
         },
         beforeDestroy() {
-            window.removeEventListener('resize', this.positionClassroomHintOverlay);
             this.stopHintInboxPolling();
         },
     };

@@ -48,6 +48,7 @@ socket 兜底开启的情况下真跑一遍，看它是否尝试外连（见文�
 | GET | `/api/class-history/{user_id}` | 只读本地 | ✅ |
 | GET | `/api/emotion-details/{meeting_id}` | 只读本地 | ✅ |
 | GET | `/api/engagement/{meeting_id}` | 只读本地 |  |
+| GET | `/api/engagement/{meeting_id}/multimodal` | 只读本地 |  |
 | GET | `/api/exercises/{report_id}` | 只读本地 | ✅ |
 | GET | `/api/get-video-context` | 只读本地 | ✅ |
 | GET | `/api/gca-dashboard/{meeting_id}` | 只读本地 |  |
@@ -105,7 +106,7 @@ socket 兜底开启的情况下真跑一遍，看它是否尝试外连（见文�
 | GET | `/api/voiceprint/users` | 本地模型推理 | ✅ |
 | POST | `/api/voiceprint/verify` | 本地模型推理 |  |
 
-总计 80 条（其中 `/voiceprint_register` 是死路由，可调用路由 79 条）：{'WebSocket': 3, '写操作': 17, '写操作（有副作用）': 1, '只读本地': 33, '外部服务': 20, '本地模型推理': 6}
+总计 81 条（其中 `/voiceprint_register` 是死路由，可调用路由 80 条）：{'WebSocket': 3, '写操作': 17, '写操作（有副作用）': 1, '只读本地': 34, '外部服务': 20, '本地模型推理': 6}
 入基线 25 条
 
 ## 三、基线实际覆盖
