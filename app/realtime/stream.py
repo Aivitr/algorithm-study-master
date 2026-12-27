@@ -566,42 +566,6 @@ def process_user_stream_generator(username, video_data, meeting_id):
                     payload["quality_research"] = quality_research
                 yield payload
 
-                # 材料推荐（每10条发言）
-                transcript_count = (
-                    db.query(Transcript).filter(Transcript.meeting_id == meeting_id).count()
-                )
-
-                if transcript_count > 0 and transcript_count % 10 == 0:
-                    print(f"[BOOK] 触发材料推荐: {transcript_count}条发言")
-                    try:
-                        recent_5 = (
-                            db.query(Transcript)
-                            .filter(Transcript.meeting_id == meeting_id)
-                            .order_by(Transcript.id.desc())
-                            .limit(5)
-                            .all()
-                        )
-
-                        if len(recent_5) >= 3:
-                            discussion_ctx = [
-                                {"username": t.user.username, "content": t.content}
-                                for t in reversed(recent_5)
-                            ]
-
-                            materials_result = llm.recommend_materials(
-                                discussion_ctx, meeting.topic
-                            )
-
-                            if materials_result.get("materials"):
-                                print(f"[BOOK] 推荐了 {len(materials_result['materials'])} 个材料")
-                                yield {
-                                    "type": "material_recommendation",
-                                    "materials": materials_result["materials"],
-                                    "trigger_reason": materials_result.get("trigger_reason", ""),
-                                }
-                    except Exception as e:
-                        print(f"[ERROR] 材料推荐失败: {e}")
-
                 # 知识图谱更新（每10条发言）
                 if meeting_id not in kg_counter:
                     kg_counter[meeting_id] = 0
