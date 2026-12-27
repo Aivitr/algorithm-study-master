@@ -13,7 +13,7 @@ def test_evaluate_running_meetings_skips_ended(monkeypatch, seeded_ids):
     monkeypatch.setattr(
         hint_scheduler,
         "generate_pending_hints",
-        lambda db, meeting_id: calls.append(meeting_id) or [],
+        lambda db, meeting_id, client=None: calls.append(meeting_id) or [],
     )
 
     hint_scheduler.evaluate_running_meetings()
@@ -37,7 +37,7 @@ def test_evaluate_running_meetings_isolates_failures(monkeypatch, seeded_ids):
 
     calls = []
 
-    def fake_generate(db, meeting_id):
+    def fake_generate(db, meeting_id, client=None):
         calls.append(meeting_id)
         if meeting_id == seeded_ids["meeting_id_active"]:
             raise RuntimeError("boom")

@@ -40,8 +40,17 @@ class TestConstants(unittest.TestCase):
     def test_dimension_status_exactly_three(self):
         self.assertEqual(DIMENSION_STATUS, ("ok", "insufficient", "unavailable"))
 
-    def test_hint_types_exactly_two(self):
-        self.assertEqual(HINT_TYPES, ("low_participation", "discussion_stall"))
+    def test_hint_types_five_scenarios(self):
+        self.assertEqual(
+            HINT_TYPES,
+            (
+                "low_participation",
+                "discussion_stall",
+                "off_topic",
+                "no_interaction",
+                "cognitive_deepening",
+            ),
+        )
 
     def test_target_types(self):
         self.assertEqual(TARGET_TYPES, ("student", "group"))
@@ -193,7 +202,37 @@ class TestHintCandidate(unittest.TestCase):
 
     def test_invalid_hint_type_raises(self):
         with self.assertRaises(ValueError):
-            self._candidate(hint_type="cognitive_deepening")
+            self._candidate(hint_type="unknown_type")
+
+    def test_new_fields_have_defaults(self):
+        candidate = self._candidate()
+        self.assertEqual(candidate.evidence_ids, [])
+        self.assertEqual(candidate.round_number, 1)
+        self.assertIsNone(candidate.parent_hint_id)
+
+    def test_new_fields_roundtrip(self):
+        candidate = self._candidate(
+            hint_type="cognitive_deepening",
+            evidence_ids=["t1", "t2", "t3"],
+            round_number=2,
+            parent_hint_id=7,
+        )
+        data = candidate.to_dict()
+        self.assertEqual(data["evidence_ids"], ["t1", "t2", "t3"])
+        self.assertEqual(data["round_number"], 2)
+        self.assertEqual(data["parent_hint_id"], 7)
+
+    def test_bad_round_number_raises(self):
+        for bad in (0, -1, "1", True):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    self._candidate(round_number=bad)
+
+    def test_bad_evidence_ids_raises(self):
+        for bad in ("abc", [1, 2], [""]):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    self._candidate(evidence_ids=bad)
 
     def test_invalid_data_status_raises(self):
         with self.assertRaises(ValueError):

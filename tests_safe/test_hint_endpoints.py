@@ -9,9 +9,9 @@ import pytest
 from app.models import AnalysisRun, HintLog, Meeting
 
 
-def _candidate(hint_type, target_user_id=None):
+def _candidate(hint_type, target_user_id=None, meeting_id="1"):
     return {
-        "meeting_id": "1",
+        "meeting_id": str(meeting_id),
         "hint_type": hint_type,
         "target_type": "student" if target_user_id else "group",
         "target_user_id": target_user_id,
@@ -51,13 +51,14 @@ def running_meeting(seeded_ids):
 
 @pytest.fixture
 def hint_mocks(monkeypatch):
-    """拦截 LLM 与 WebSocket；发送只允许在教师确认时发生。"""
-    import app.services.hint_candidate_service as hints
+    """拦截模型生成与 WebSocket；发送只允许在教师确认时发生。"""
+    import app.services.hint_generator as generator
+    from app.realtime.registry import manager as ws_manager
+    from gca_engine.engagement.multimodal.protocols import HintOutput
 
     broadcasts = []
     personal = []
-    suggestions = []
-    hint_contexts = []
+    generated = []
 
     async def fake_broadcast(meeting_id, payload):
         broadcasts.append((meeting_id, payload))
@@ -65,15 +66,21 @@ def hint_mocks(monkeypatch):
     async def fake_send(meeting_id, username, payload):
         personal.append((meeting_id, username, payload))
 
-    def fake_suggestion(topic, context, knowledge_points, target_type="group", hint_context=""):
-        suggestions.append(target_type)
-        hint_contexts.append(hint_context)
-        return "测试建议", {"prompt_tokens": 10, "completion_tokens": 5}
+    def fake_generate_hint(candidate, ctx, *, client=None):
+        generated.append(candidate)
+        return HintOutput(
+            status="generated",
+            trigger_reason=[candidate.get("trigger_reason", "测试触发原因")],
+            hint_content="请围绕这个话题补充一个例子。",
+            target=candidate.get("target_type", "group"),
+            evidence=["e1"],
+            priority="low",
+        )
 
-    monkeypatch.setattr(hints.llm, "generate_topic_suggestion_with_usage", fake_suggestion)
-    monkeypatch.setattr(hints.manager, "broadcast_to_meeting", fake_broadcast)
-    monkeypatch.setattr(hints.manager, "send_to_user", fake_send)
-    return broadcasts, personal, suggestions, hint_contexts
+    monkeypatch.setattr(generator, "generate_hint", fake_generate_hint)
+    monkeypatch.setattr(ws_manager, "broadcast_to_meeting", fake_broadcast)
+    monkeypatch.setattr(ws_manager, "send_to_user", fake_send)
+    return broadcasts, personal, generated
 
 
 def _stub_candidates(monkeypatch, candidates):
@@ -82,7 +89,11 @@ def _stub_candidates(monkeypatch, candidates):
     monkeypatch.setattr(
         hints,
         "evaluate_hint_candidates",
-        lambda meeting_id, db: {"status": "success", "candidates": candidates},
+        lambda meeting_id, db: {
+            "status": "success",
+            "candidates": candidates,
+            "context": {},
+        },
     )
 
 
@@ -99,8 +110,8 @@ def _logs(meeting_id):
 def test_check_silence_creates_pending_hint_without_sending(
     client, running_meeting, teacher_headers, hint_mocks, monkeypatch
 ):
-    broadcasts, _personal, suggestions, hint_contexts = hint_mocks
-    _stub_candidates(monkeypatch, [_candidate("discussion_stall")])
+    broadcasts, _personal, generated = hint_mocks
+    _stub_candidates(monkeypatch, [_candidate("discussion_stall", meeting_id=running_meeting.id)])
 
     response = client.post(
         "/api/check-silence",
@@ -111,9 +122,8 @@ def test_check_silence_creates_pending_hint_without_sending(
     body = response.json()
     assert body["status"] == "success"
     assert body["silent"] is True
-    assert body["pending"][0]["text"] == "测试建议"
-    assert suggestions == ["group"]
-    assert "触发原因：测试触发原因" in hint_contexts[0]
+    assert body["pending"][0]["text"] == "请围绕这个话题补充一个例子。"
+    assert generated[0]["hint_type"] == "discussion_stall"
     assert broadcasts == []
 
     log = _logs(running_meeting.id)[0]
@@ -121,26 +131,6 @@ def test_check_silence_creates_pending_hint_without_sending(
     assert log.hint_type == "discussion_stall"
     assert log.target_type == "group"
     assert log.sent_at is None
-    assert log.created_by == running_meeting.teacher_id
-    assert f"M:{running_meeting.id}" in log.evidence_ids
-
-    from app.core import database
-
-    db = database.SessionLocal()
-    try:
-        run = (
-            db.query(AnalysisRun)
-            .filter(
-                AnalysisRun.meeting_id == running_meeting.id,
-                AnalysisRun.kind == "hint_llm",
-            )
-            .one()
-        )
-    finally:
-        db.close()
-    assert run.status == "success"
-    assert run.prompt_tokens == 10
-    assert run.latency_ms is not None
 
 
 def test_check_silence_without_candidate_returns_empty(
@@ -161,7 +151,7 @@ def test_check_silence_without_candidate_returns_empty(
 def test_duplicate_candidate_is_not_created_twice(
     client, running_meeting, teacher_headers, hint_mocks, monkeypatch
 ):
-    _stub_candidates(monkeypatch, [_candidate("discussion_stall")])
+    _stub_candidates(monkeypatch, [_candidate("discussion_stall", meeting_id=running_meeting.id)])
 
     first = client.post(
         "/api/check-silence",
@@ -179,16 +169,17 @@ def test_duplicate_candidate_is_not_created_twice(
     assert len(_logs(running_meeting.id)) == 1
 
 
-def test_llm_failure_uses_template(
+def test_generate_failure_marks_failed(
     client, running_meeting, teacher_headers, hint_mocks, monkeypatch
 ):
-    import app.services.hint_candidate_service as hints
+    import app.services.hint_generator as generator
+    from gca_engine.engagement.multimodal.client import ModelError
 
-    def boom(*args, **kwargs):
-        raise RuntimeError("llm down")
+    def boom(candidate, ctx, *, client=None):
+        raise ModelError("connection_error")
 
-    monkeypatch.setattr(hints.llm, "generate_topic_suggestion_with_usage", boom)
-    _stub_candidates(monkeypatch, [_candidate("discussion_stall")])
+    monkeypatch.setattr(generator, "generate_hint", boom)
+    _stub_candidates(monkeypatch, [_candidate("discussion_stall", meeting_id=running_meeting.id)])
 
     response = client.post(
         "/api/check-silence",
@@ -197,19 +188,24 @@ def test_llm_failure_uses_template(
     )
 
     body = response.json()
-    assert body["pending"][0]["text"]
+    assert body["status"] == "success"
+    assert body["silent"] is False
+    assert body["pending"] == []
     log = _logs(running_meeting.id)[0]
-    assert log.model == "template"
-    assert log.status == "candidate"
+    assert log.status == "failed"
 
 
 def test_check_quiet_members_creates_student_candidate(
     client, running_meeting, teacher_headers, seeded_ids, hint_mocks, monkeypatch
 ):
-    _broadcasts, personal, suggestions, hint_contexts = hint_mocks
+    _broadcasts, personal, generated = hint_mocks
     _stub_candidates(
         monkeypatch,
-        [_candidate("low_participation", str(seeded_ids["student_id"]))],
+        [
+            _candidate(
+                "low_participation", str(seeded_ids["student_id"]), meeting_id=running_meeting.id
+            )
+        ],
     )
 
     response = client.post(
@@ -221,8 +217,7 @@ def test_check_quiet_members_creates_student_candidate(
     body = response.json()
     assert body["status"] == "success"
     assert body["quiet_members"] == ["李同学"]
-    assert suggestions == ["quiet"]
-    assert "测试触发原因" in hint_contexts[0]
+    assert generated[0]["hint_type"] == "low_participation"
     assert personal == []
 
     log = _logs(running_meeting.id)[0]
@@ -258,7 +253,7 @@ def test_hint_logs_missing_meeting_is_404(client, teacher_headers):
 
 
 def test_teacher_sends_group_hint(client, running_meeting, teacher_headers, hint_mocks):
-    broadcasts, personal, _suggestions, _contexts = hint_mocks
+    broadcasts, personal, _generated = hint_mocks
     hint_id = _hint_log(
         running_meeting.id, target_type="group", target_user_id=None, status="candidate"
     )
@@ -278,7 +273,7 @@ def test_teacher_sends_group_hint(client, running_meeting, teacher_headers, hint
 def test_teacher_sends_personal_hint(
     client, running_meeting, seeded_ids, teacher_headers, hint_mocks
 ):
-    broadcasts, personal, _suggestions, _contexts = hint_mocks
+    broadcasts, personal, _generated = hint_mocks
     hint_id = _hint_log(
         running_meeting.id,
         target_type="student",
@@ -428,7 +423,7 @@ def test_pending_inbox_is_capped(client, running_meeting, teacher_headers, hint_
             target_user_id=None,
             status="candidate",
         )
-    _stub_candidates(monkeypatch, [_candidate("discussion_stall")])
+    _stub_candidates(monkeypatch, [_candidate("discussion_stall", meeting_id=running_meeting.id)])
 
     response = client.post(
         "/api/check-silence",

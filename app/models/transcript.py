@@ -16,6 +16,7 @@ class Transcript(Base):
     user_id = Column(Integer, ForeignKey("users.id"))
     content = Column(NVARCHAR(4000))  # NVARCHAR 正确存储中文/Unicode，避免乱码
     audio_file_path = Column(String(500))
+    relevance_status = Column(NVARCHAR(20), nullable=True)
     relevance_score = Column(Integer, default=0)
     quality_score = Column(Integer, default=0)  # [EMOJI](0-100)
     quality_feedback = Column(NVARCHAR(1000), nullable=True)  # NVARCHAR 支持中文反馈

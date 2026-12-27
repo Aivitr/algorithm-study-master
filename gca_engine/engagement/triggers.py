@@ -49,8 +49,10 @@ gca_engine.engagement.triggers —— Hint 触发候选（组长：陈虹宇）�
   发送级冷却、教师确认、提示文本生成与记录由 Agent 组负责。
 """
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from math import isfinite
+from typing import Any
 
 from gca_engine.engagement.protocols import HintCandidate
 from gca_engine.schemas import Utterance
@@ -71,6 +73,12 @@ class HintTriggerConfig:
     consecutive_points_required: int = 2  # 候选：连续 N 个更新点满足才触发
     student_cooldown_seconds: int = 120  # 候选：学生级冷却（前端已有 120s 节流先例）
     group_cooldown_seconds: int = 300  # 候选：小组级冷却（等于一个完整滑动窗口）
+    # ── 下一阶段新增场景的阈值：全部是「待校准」候选配置（见 NOTES）──
+    off_topic_consecutive: int = 3  # 连续几条低相关度发言
+    off_topic_relevance_threshold: float = 40  # 相关度低分线（0-100）
+    no_interaction_or_threshold: float = 0.30  # 群体平均 OR 阈值（占位值，待真实数据校准）
+    no_interaction_consecutive_points: int = 2  # 连续几个窗口点低于阈值
+    cognitive_deepening_consecutive: int = 3  # 连续几条「浅层」认知发言
 
     # 每个参数的依据（如实标注：已有代码依据 / 候选配置 / 口径一致）
     NOTES: dict = field(default_factory=dict, init=False, repr=False)
@@ -88,6 +96,16 @@ class HintTriggerConfig:
             raise ValueError("consecutive_points_required 必须 >= 1")
         if self.student_cooldown_seconds < 0 or self.group_cooldown_seconds < 0:
             raise ValueError("冷却秒数不能为负")
+        if (
+            self.off_topic_consecutive < 1
+            or self.no_interaction_consecutive_points < 1
+            or self.cognitive_deepening_consecutive < 1
+        ):
+            raise ValueError("新场景的连续次数必须 >= 1")
+        if not 0 < self.off_topic_relevance_threshold <= 100:
+            raise ValueError("off_topic_relevance_threshold 必须在 (0, 100] 内")
+        if not 0 < self.no_interaction_or_threshold <= 1:
+            raise ValueError("no_interaction_or_threshold 必须在 (0, 1] 内")
         self.NOTES.update(
             {
                 "stall_silence_seconds": (
@@ -105,6 +123,11 @@ class HintTriggerConfig:
                 "consecutive_points_required": "候选配置，无实验依据",
                 "student_cooldown_seconds": "候选配置（前端有 120s 节流先例）",
                 "group_cooldown_seconds": "候选配置（等于一个完整滑动窗口）",
+                "off_topic_consecutive": "待校准：参考稿建议连续 3 条",
+                "off_topic_relevance_threshold": "待校准：参考稿建议 40 分；需真实数据",
+                "no_interaction_or_threshold": "待校准：占位 0.30，必须用真实 OR 分布校准",
+                "no_interaction_consecutive_points": "待校准：参考稿建议连续 2 个窗口点",
+                "cognitive_deepening_consecutive": "待校准：建议连续 3 条浅层认知发言",
             }
         )
 
@@ -386,6 +409,238 @@ def discussion_stall_candidates(
     ]
 
 
+# ── 下一阶段新增的三类场景 ────────────────────────────────────────────────
+# 认知标签里属于「深层」的三类：命中任一就不算浅层。
+DEEP_COGNITIVE_TYPES = frozenset({"analytical_reasoning", "elaboration", "reflection"})
+
+
+def _score_number(value: float) -> int | float:
+    """相关度分数：整数值给 int，便于 evidence 与文档示例一致。"""
+    return int(value) if float(value).is_integer() else value
+
+
+def off_topic_candidates(
+    meeting_id: str,
+    utterances: list[Utterance],
+    *,
+    relevance_scores: Mapping[str, float | None] | None = None,
+    now_second: float | None = None,
+    config: HintTriggerConfig | None = None,
+) -> list[HintCandidate]:
+    """讨论偏离主题候选（小组级 · 新增）。
+
+    条件：最近滑动窗口内，最后连续 ``off_topic_consecutive`` 条学生发言的
+    relevance_score 全部低于 ``off_topic_relevance_threshold``。
+
+    ``relevance_scores``：{utterance_id: 有效相关度}。**缺失 / None 视为
+    「未评分或评分无效」→ 数据不足，不触发**（不能把没评上当作低分）。
+    """
+    _validate_inputs(meeting_id, utterances)
+    config = config or HintTriggerConfig()
+    now = _resolve_now(now_second, utterances)
+    if not relevance_scores:
+        return []
+
+    window = config.sliding_window_seconds
+    recent = sorted(
+        _recent_subset(utterances, now, window), key=lambda u: (u.timestamp, u.utterance_id)
+    )
+    needed = config.off_topic_consecutive
+    tail = recent[-needed:]
+    if len(tail) < needed:
+        return []
+
+    scores: list[int | float] = []
+    for utterance in tail:
+        raw = relevance_scores.get(utterance.utterance_id)
+        if raw is None or isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            return []
+        if not isfinite(float(raw)):
+            return []
+        if float(raw) >= config.off_topic_relevance_threshold:
+            return []
+        scores.append(_score_number(float(raw)))
+
+    last_id = tail[-1].utterance_id
+    return [
+        HintCandidate(
+            meeting_id=meeting_id,
+            hint_type="off_topic",
+            target_type="group",
+            target_user_id=None,
+            window={"start_second": max(0.0, now - window), "end_second": now},
+            trigger_reason=(
+                f"连续 {needed} 条发言相关度低于 {config.off_topic_relevance_threshold:g} 分"
+            ),
+            evidence={"scores": scores, "threshold": config.off_topic_relevance_threshold},
+            data_status="ok",
+            generated_at=now,
+            dedupe_key=f"off_topic:{meeting_id}:group:{last_id}",
+            evidence_ids=[utterance.utterance_id for utterance in tail],
+        )
+    ]
+
+
+def _or_from_window(window_row: object) -> float | None:
+    """从 GCA timeline 的一个窗口里取群体平均 OR；取不到返回 None。"""
+    if not isinstance(window_row, Mapping):
+        return None
+    group_metrics = window_row.get("group_metrics")
+    if not isinstance(group_metrics, Mapping):
+        return None
+    stat = group_metrics.get("overall_responsivity")
+    if not isinstance(stat, Mapping):
+        return None
+    mean = stat.get("mean")
+    if isinstance(mean, bool) or not isinstance(mean, (int, float)):
+        return None
+    if not isfinite(float(mean)):
+        return None
+    return float(mean)
+
+
+def no_interaction_candidates(
+    meeting_id: str,
+    *,
+    gca_metrics: Mapping[str, Any] | None = None,
+    now_second: float | None = None,
+    config: HintTriggerConfig | None = None,
+) -> list[HintCandidate]:
+    """缺少相互回应候选（小组级 · 新增）。
+
+    输入是 analyze_meeting_metrics() 的返回（GroupAnalysisResult.to_dict()）。
+    条件：timeline.sliding_5min 最后连续 no_interaction_consecutive_points 个窗口的
+    群体平均 OR（group_metrics.overall_responsivity.mean）都低于阈值。
+    数据缺失 / 非 success / 窗口不足 → 不触发。
+    """
+    if not isinstance(meeting_id, str) or not meeting_id.strip():
+        raise ValueError("meeting_id 必须是非空字符串")
+    config = config or HintTriggerConfig()
+    if not isinstance(gca_metrics, Mapping) or gca_metrics.get("status") != "success":
+        return []
+    timeline = gca_metrics.get("timeline")
+    if not isinstance(timeline, Mapping):
+        return []
+    sliding = timeline.get("sliding_5min")
+    if not isinstance(sliding, list):
+        return []
+
+    needed = config.no_interaction_consecutive_points
+    tail = sliding[-needed:]
+    if len(tail) < needed:
+        return []
+
+    values: list[float] = []
+    for row in tail:
+        value = _or_from_window(row)
+        if value is None:
+            return []
+        values.append(value)
+
+    threshold = float(config.no_interaction_or_threshold)
+    if any(value >= threshold for value in values):
+        return []
+
+    now = _resolve_now(now_second, [])
+    last_window = tail[-1]
+    center = last_window.get("center_second", now) if isinstance(last_window, Mapping) else now
+    if isinstance(center, bool) or not isinstance(center, (int, float)):
+        center = now
+    window = config.sliding_window_seconds
+    return [
+        HintCandidate(
+            meeting_id=meeting_id,
+            hint_type="no_interaction",
+            target_type="group",
+            target_user_id=None,
+            window={"start_second": max(0.0, now - window), "end_second": now},
+            trigger_reason=(
+                f"群体平均回应度 {values[-1]:.2f} 低于阈值 {threshold:.2f}"
+                f"（连续 {needed} 个窗口点）"
+            ),
+            evidence={
+                "group_responsivity": values[-1],
+                "previous_or": values[-2] if len(values) >= 2 else None,
+                "threshold": threshold,
+                "consecutive_points": needed,
+            },
+            data_status="ok",
+            generated_at=now,
+            dedupe_key=f"no_interaction:{meeting_id}:group:{float(center):g}",
+        )
+    ]
+
+
+def cognitive_deepening_candidates(
+    meeting_id: str,
+    utterances: list[Utterance],
+    *,
+    cognitive_labels: Mapping[str, list[str] | None] | None = None,
+    now_second: float | None = None,
+    config: HintTriggerConfig | None = None,
+) -> list[HintCandidate]:
+    """个人认知深化候选（学生级 · 新增）。
+
+    ``cognitive_labels``：{utterance_id: 该条发言的认知标签列表}
+    （None / 缺失 = 没有认知结果 → 不算浅层，不触发）。
+    条件：某学生最近连续 ``cognitive_deepening_consecutive`` 条有认知结果的发言，
+    标签全部是「浅层」——不包含 analytical_reasoning / elaboration / reflection。
+    """
+    _validate_inputs(meeting_id, utterances)
+    config = config or HintTriggerConfig()
+    if not cognitive_labels:
+        return []
+    now = _resolve_now(now_second, utterances)
+    needed = config.cognitive_deepening_consecutive
+    window = config.sliding_window_seconds
+
+    ordered = sorted(utterances, key=lambda u: (u.timestamp, u.utterance_id))
+    by_speaker: dict[str, list[Utterance]] = {}
+    for utterance in ordered:
+        if utterance.timestamp <= now:
+            by_speaker.setdefault(utterance.speaker_id, []).append(utterance)
+
+    candidates: list[HintCandidate] = []
+    for speaker in sorted(by_speaker):
+        run: list[tuple[Utterance, list[str]]] = []
+        for utterance in by_speaker[speaker]:
+            labels = cognitive_labels.get(utterance.utterance_id)
+            if not labels:  # 缺失 / 空 = 没有认知证据（不能当浅层）
+                run = []
+                continue
+            label_set = {str(label) for label in labels}
+            if label_set & DEEP_COGNITIVE_TYPES:
+                run = []
+                continue
+            run.append((utterance, sorted(label_set)))
+        if len(run) < needed:
+            continue
+        tail = run[-needed:]
+        all_types = sorted({label for _, labels in tail for label in labels})
+        candidates.append(
+            HintCandidate(
+                meeting_id=meeting_id,
+                hint_type="cognitive_deepening",
+                target_type="student",
+                target_user_id=speaker,
+                window={"start_second": max(0.0, now - window), "end_second": now},
+                trigger_reason=(
+                    f"该生连续 {needed} 条发言停留在浅层认知（缺少分析推理、反思或拓展）"
+                ),
+                evidence={
+                    "cognitive_types": all_types,
+                    "shallow_ratio": 1.0,
+                    "utterance_count": needed,
+                },
+                data_status="ok",
+                generated_at=now,
+                dedupe_key=f"cognitive_deepening:{meeting_id}:student:{speaker}",
+                evidence_ids=[utterance.utterance_id for utterance, _ in tail],
+            )
+        )
+    return candidates
+
+
 def compute_hint_candidates(
     meeting_id: str,
     utterances: list[Utterance],
@@ -394,6 +649,9 @@ def compute_hint_candidates(
     config: HintTriggerConfig | None = None,
     state: HintTriggerState | None = None,
     online_members: list[str] | None = None,
+    relevance_scores: Mapping[str, float | None] | None = None,
+    gca_metrics: Mapping[str, Any] | None = None,
+    cognitive_labels: Mapping[str, list[str] | None] | None = None,
 ) -> list[HintCandidate]:
     """一次评估两类候选，并做候选级冷却。
 
@@ -417,13 +675,29 @@ def compute_hint_candidates(
     state = state if state is not None else HintTriggerState()
     now = _resolve_now(now_second, utterances)
 
-    merged = low_participation_candidates(
-        meeting_id,
-        utterances,
-        now_second=now,
-        config=config,
-        online_members=online_members,
-    ) + discussion_stall_candidates(meeting_id, utterances, now_second=now, config=config)
+    merged = (
+        low_participation_candidates(
+            meeting_id,
+            utterances,
+            now_second=now,
+            config=config,
+            online_members=online_members,
+        )
+        + discussion_stall_candidates(meeting_id, utterances, now_second=now, config=config)
+        + off_topic_candidates(
+            meeting_id, utterances, relevance_scores=relevance_scores, now_second=now, config=config
+        )
+        + no_interaction_candidates(
+            meeting_id, gca_metrics=gca_metrics, now_second=now, config=config
+        )
+        + cognitive_deepening_candidates(
+            meeting_id,
+            utterances,
+            cognitive_labels=cognitive_labels,
+            now_second=now,
+            config=config,
+        )
+    )
 
     out: list[HintCandidate] = []
     for candidate in merged:
