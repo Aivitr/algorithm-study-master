@@ -3062,7 +3062,7 @@
                          class="flex items-center justify-between gap-2 text-[10px] text-gray-500">
                         <span class="min-w-0 truncate">{{ item.text }}</span>
                         <span class="shrink-0" :title="item.evaluation_reason || ''">
-                            {{ item.status === 'ignored' ? '已忽略' : hintResponseLabel(item.response) }}
+                            {{ hintHistoryLabel(item) }}
                             <template v-if="item.evaluation_status"> · {{ hintEvaluationLabel(item.evaluation_status) }}</template>
                         </span>
                     </div>

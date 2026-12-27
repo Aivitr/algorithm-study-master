@@ -1086,6 +1086,12 @@
                 };
                 return map[value] || value || '';
             },
+            hintHistoryLabel(item) {
+                if (item.status === 'ignored') return '已忽略';
+                if (item.status === 'failed') return '发送失败';
+                if (item.status === 'expired') return '已过期';
+                return this.hintResponseLabel(item.response);
+            },
             _describeEvidence(ref, transcripts = this.agentTranscriptMap) {
                 const value = String(ref || '');
                 if (value.startsWith('T#')) {
