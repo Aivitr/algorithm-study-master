@@ -51,6 +51,23 @@ from app.services.user_lookup import resolve_user_by_identifier
 ROOT_DIR = str(PROJECT_ROOT)
 
 
+def _model_score(value: object, default: int = 50) -> int:
+    """模型给的 0-100 分转 int：0 是合法分数，不能被 `or 50` 覆盖成 50。
+
+    只有 None / 非数字才用 default。
+    """
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(float(value))
+        except ValueError:
+            return default
+    return default
+
+
 def _persist_speech_emotion_artifacts(
     db: Session,
     *,
@@ -371,9 +388,11 @@ def _run_realtime_speech_analysis(
                 student_name=username,
             )
 
-        quality_score = int(combined.get("score", 50) or 50)
+        raw_quality = combined.get("score")
+        raw_relevance = combined.get("relevance")
+        quality_score = _model_score(raw_quality, 50)
         quality_feedback = combined.get("feedback", "") or "已评估"
-        relevance = int(combined.get("relevance", 50) or 50)
+        relevance = _model_score(raw_relevance, 50)
         hint = combined.get("hint", "") or ""
         updated_goals = combined.get("updated_goals") or (meeting.knowledge_points or [])
         dimensions = combined.get("dimensions") or {
@@ -432,6 +451,12 @@ def _run_realtime_speech_analysis(
                 quality_research = pdl_result.get("research", quality_research)
 
         trans.relevance_score = relevance
+        # 区分「评了 0 分」(valid) 与「没评上」(missing)：0 分是合法分数
+        trans.relevance_status = (
+            "valid"
+            if isinstance(raw_relevance, (int, float)) and not isinstance(raw_relevance, bool)
+            else "missing"
+        )
         trans.quality_score = quality_score
         trans.quality_feedback = quality_feedback
         db.commit()

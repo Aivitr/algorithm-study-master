@@ -1,22 +1,57 @@
 """Hint 发送记录、教师确认与学生响应。"""
 
-from datetime import datetime
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager, suppress
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models import ActiveClassroomSession, HintLog, Meeting, Transcript, User
-from app.realtime.registry import manager
-from app.services.hint_candidate_service import (
-    SEND_RATE_LIMIT,
-    count_sent_recent,
-)
+from app.services.hint_delivery import dispatch_hint, ignore_candidate
+from app.services.hint_repository import expire_hints, get_hint_history
 from app.services.session_service import SessionContext, require_session
 
-router = APIRouter()
+
+def _expire_batch():
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as db:
+        expire_hints(db)
+
+
+async def _sweep():
+    while True:
+        try:
+            await asyncio.to_thread(_expire_batch)
+        except Exception:
+            logging.getLogger(__name__).exception("Hint expiry sweep failed")
+        await asyncio.sleep(30)
+
+
+@asynccontextmanager
+async def _lifespan(app):
+    if os.getenv("HINT_SCHEDULER_ENABLED", "1") != "1":
+        yield
+        return
+    task = asyncio.create_task(_sweep())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+router = APIRouter(lifespan=_lifespan)
+
+
+class HintSendRequest(BaseModel):
+    teacher_edit: str | None = Field(default=None, min_length=1, max_length=2000)
 
 
 class HintResponseRequest(BaseModel):
@@ -39,46 +74,17 @@ def _teacher_row(db: Session, ctx: SessionContext, hint_id: int) -> HintLog:
     return row
 
 
-def _payload(row: HintLog) -> dict:
-    return {
-        "type": "topic_suggestion",
-        "target": "personal" if row.target_type == "student" else "all",
-        "hint_id": row.id,
-        "suggestion": row.text,
-        "reason": "low_participation" if row.target_type == "student" else "group_silence",
-        "trigger_reason": row.trigger_reason,
-        "evidence": row.evidence or {},
-    }
-
-
 @router.post("/api/hint-logs/{hint_id}/send")
 async def send_hint(
     hint_id: int,
+    payload: HintSendRequest | None = None,
     db: Session = Depends(get_db),
     ctx: SessionContext = Depends(require_session),
 ):
-    row = _teacher_row(db, ctx, hint_id)
-    if row.status != "candidate":
-        raise HTTPException(status_code=409, detail="该提示已处理")
-    if count_sent_recent(db, int(row.meeting_id)) >= SEND_RATE_LIMIT:
-        raise HTTPException(status_code=429, detail="10 分钟内提示条数已达上限")
-
-    if row.target_type == "student":
-        try:
-            target_id = int(row.target_user_id or "")
-        except ValueError:
-            raise HTTPException(status_code=409, detail="目标学生无效") from None
-        user = db.query(User).filter(User.id == target_id).first()
-        if user is None:
-            raise HTTPException(status_code=409, detail="目标学生已不存在")
-        await manager.send_to_user(row.meeting_id, user.username, _payload(row))
-    else:
-        await manager.broadcast_to_meeting(row.meeting_id, _payload(row))
-
-    row.status = "sent"  # type: ignore[assignment]
-    row.sent_at = datetime.now()  # type: ignore[assignment]
-    row.created_by = int(ctx.user.id)  # type: ignore[assignment]
-    db.commit()
+    _teacher_row(db, ctx, hint_id)
+    row = await dispatch_hint(
+        db, hint_id, payload.teacher_edit if payload else None, teacher_id=int(ctx.user.id)
+    )
     return {"status": "success", "hint_id": row.id, "sent_at": _iso(row.sent_at)}
 
 
@@ -88,13 +94,9 @@ def ignore_hint(
     db: Session = Depends(get_db),
     ctx: SessionContext = Depends(require_session),
 ):
-    row = _teacher_row(db, ctx, hint_id)
-    if row.status != "candidate":
-        raise HTTPException(status_code=409, detail="该提示已处理")
-    row.status = "ignored"  # type: ignore[assignment]
-    row.created_by = int(ctx.user.id)  # type: ignore[assignment]
-    db.commit()
-    return {"status": "success", "hint_id": row.id, "hint_status": "ignored"}
+    _teacher_row(db, ctx, hint_id)
+    ignore_candidate(db, hint_id, teacher_id=int(ctx.user.id))
+    return {"status": "success", "hint_id": hint_id, "hint_status": "ignored"}
 
 
 @router.post("/api/hint-logs/{hint_id}/response")
@@ -143,6 +145,7 @@ def respond_hint(
 @router.get("/api/hint-logs/{meeting_id}")
 def list_hint_logs(
     meeting_id: int,
+    status: Literal["candidate", "sent", "ignored", "expired", "failed"] | None = None,
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
     ctx: SessionContext = Depends(require_session),
@@ -153,13 +156,7 @@ def list_hint_logs(
     if ctx.user.role != "teacher" or int(meeting.teacher_id) != int(ctx.user.id):
         raise HTTPException(status_code=403, detail="只有本课堂教师可以查看提示记录")
 
-    rows = (
-        db.query(HintLog)
-        .filter(HintLog.meeting_id == meeting_id)
-        .order_by(HintLog.id.desc())
-        .limit(limit)
-        .all()
-    )
+    rows = get_hint_history(db, meeting_id, limit, status)
     user_ids = {
         int(row.target_user_id)
         for row in rows
@@ -193,6 +190,17 @@ def list_hint_logs(
                 "sent_at": _iso(row.sent_at),
                 "created_at": _iso(row.created_at),
                 "response": row.response,
+                "source": row.source,
+                "original_text": row.original_text,
+                "expires_at": _iso(row.expires_at),
+                "handled_at": _iso(row.handled_at),
+                "parent_hint_id": row.parent_hint_id,
+                "round_number": row.round_number,
+                "guidance_goal": row.guidance_goal,
+                "expected_response": row.expected_response,
+                "evaluation_status": row.evaluation_status,
+                "evaluation_reason": row.evaluation_reason,
+                "evaluated_at": _iso(row.evaluated_at),
             }
             for row in rows
         ],
