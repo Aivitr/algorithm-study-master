@@ -1092,33 +1092,72 @@
 
         .page-classroom .classroom-panel-rail {
             display: flex;
-            flex-direction: column;
-            justify-content: safe center;
-            gap: 0.5rem;
+            align-items: center;
+            justify-content: center;
             flex: 0 0 5.5rem;
-            padding: 1rem 0.5rem;
-            background: var(--classroom-panel);
+            min-height: 0;
+            padding-block: 10px;
+            pointer-events: none;
+        }
+
+        .page-classroom .classroom-tool-stack {
+            pointer-events: auto;
+            width: min(84px, calc(5.5rem - 4px));
+            max-height: 100%;
+            overflow-y: auto;
+            scrollbar-width: thin;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 7px 4px;
+            background: white;
+            border: 1px solid var(--classroom-border-soft);
+            border-radius: 20px;
+            box-shadow: 0 5px 18px rgba(23, 67, 70, .10);
         }
 
         .page-classroom .classroom-panel-trigger {
+            position: relative;
             display: flex;
+            flex: none;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            gap: 0.35rem;
-            width: 100%;
-            min-height: 3.75rem;
-            padding: 0.4rem;
-            border: 1px solid var(--classroom-border-soft);
-            border-radius: 0.75rem;
-            background: var(--classroom-accent);
-            color: white;
-            font-size: 0.75rem;
-            font-weight: 700;
+            gap: 6px;
+            min-height: 64px;
+            border-radius: 13px;
+            background: transparent;
+            color: var(--classroom-text-dark);
+            font-size: 14px;
+            line-height: 1.3;
+            font-weight: 600;
+            white-space: nowrap;
         }
 
-        .page-classroom .classroom-gca-trigger {
-            position: relative;
+        .page-classroom .classroom-panel-trigger > i {
+            font-size: 22px;
+            color: var(--classroom-accent);
+        }
+        .page-classroom .classroom-panel-trigger.is-active > i { color: white; }
+        .page-classroom .classroom-panel-trigger:focus-visible {
+            outline: 2px solid var(--classroom-accent-dark);
+            outline-offset: 1px;
+        }
+        .page-classroom .classroom-panel-trigger:is(.classroom-gca-trigger, [data-classroom-hint-anchor]) {
+            margin-top: 16px;
+        }
+        .page-classroom .classroom-panel-trigger:is(.classroom-gca-trigger, [data-classroom-hint-anchor])::before {
+            content: "";
+            position: absolute;
+            top: -12px;
+            inset-inline: 12%;
+            height: 1px;
+            background: #d7e6e5;
+        }
+        .page-classroom .classroom-gca-trigger .gca-fab-badge {
+            background: #ce4826;
+            top: -1px;
+            right: 0;
         }
 
         .page-classroom .classroom-gca-trigger.has-stale-data::after {
@@ -1129,11 +1168,11 @@
             width: 0.4rem;
             height: 0.4rem;
             border-radius: 50%;
-            background: #c9ffee;
+            background: #e49a30;
         }
 
         .page-classroom .classroom-panel-trigger.is-active {
-            background: var(--classroom-accent-dark);
+            background: var(--classroom-accent);
             color: white;
         }
 
@@ -1171,7 +1210,7 @@
         }
 
         .page-classroom .classroom-engagement-tabs button[aria-pressed="true"] {
-            background: var(--classroom-accent-dark);
+            background: var(--classroom-accent);
             color: #fff;
         }
 
@@ -1182,7 +1221,10 @@
 
         @media (prefers-reduced-motion: no-preference) {
             @media (hover: hover) {
-                .page-classroom .classroom-panel-trigger:hover,
+                .page-classroom .classroom-panel-trigger:not(.is-active):enabled:hover {
+                    background: var(--classroom-card-soft);
+                    transform: scale(1.025);
+                }
                 .page-classroom .classroom-engagement-tabs button:hover {
                     transform: scale(1.025);
                     box-shadow: var(--shadow-panel);
@@ -1206,7 +1248,7 @@
         @media (max-width: 1024px) {
             .page-classroom .classroom-panel-rail {
                 position: absolute;
-                inset: 0 0 auto auto;
+                inset: 0 0 0 auto;
                 width: 5.5rem;
                 z-index: 61;
                 background: transparent;
@@ -1282,15 +1324,15 @@
         .page-classroom .classroom-sidebar .classroom-btn-solid,
         .page-classroom .classroom-sidebar .classroom-btn-solid:focus,
         .page-classroom .classroom-sidebar .classroom-btn-solid:active {
-            background: #0f8b8d !important;
+            background: var(--classroom-accent) !important;
             color: #ffffff !important;
-            border: 1px solid #0f8b8d !important;
+            border: 1px solid var(--classroom-accent) !important;
         }
 
         .page-classroom .classroom-sidebar .classroom-btn-solid:hover {
-            background: #0c7678 !important;
+            background: var(--classroom-accent-dark) !important;
             color: #ffffff !important;
-            border-color: #0c7678 !important;
+            border-color: var(--classroom-accent-dark) !important;
             transform: translateX(0) scale(1.03) !important;
         }
 

@@ -749,6 +749,10 @@ new Vue({
             this.aiDrawerOpen = false;
             this.classroomPanelCollapsed = true;
             this.classroomPlaceholderPanel = this.classroomPlaceholderPanel === title ? null : title;
+            // 打开三维投入面板时自动跑一次分析；切换维度页签不重复请求
+            if (this.classroomPlaceholderPanel === '三维投入' && typeof this.loadMultimodalEngagement === 'function') {
+                this.loadMultimodalEngagement(true);
+            }
         },
         toggleClassroomAIAssistant() {
             this.classroomPanelCollapsed = true;
